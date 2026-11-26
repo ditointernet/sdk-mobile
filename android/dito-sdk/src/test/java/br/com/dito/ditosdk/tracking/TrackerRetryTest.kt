@@ -9,6 +9,7 @@ import br.com.dito.ditosdk.EventOff
 import br.com.dito.ditosdk.Identify
 import br.com.dito.ditosdk.IdentifyOff
 import br.com.dito.ditosdk.NotificationReadOff
+import br.com.dito.ditosdk.StoredCredential
 import br.com.dito.ditosdk.service.ActivityMapper
 import br.com.dito.ditosdk.service.MobileIngestClientInterface
 import com.google.common.truth.Truth.assertThat
@@ -398,6 +399,400 @@ class TrackerRetryTest {
     }
 
     @Test
+    fun `queued events of another key should go out with its client and their owner`() = testScope.runTest {
+        captureRequests("device-1")
+        val requestsA = mutableListOf<Api.Request>()
+        val retry = otherKeyRetry(requestsA)
+        every { trackerOffline.getAllEvents() } returns listOf(
+            EventOff(1, "anon", "x", null, null, "t", 0, anonymous = true, credential = BRAND_A),
+            EventOff(2, "owned", "y", null, null, "t", 0, userId = "seller-a", credential = BRAND_A),
+        )
+
+        retry.uploadEvents()
+        advanceUntilIdle()
+
+        coVerify(exactly = 0) { mockClient.activity(any()) }
+        val anonymous = requestsA.single { it.userId.isEmpty() }.activitiesList
+        assertThat(anonymous.first().hasIdentify()).isTrue()
+        assertThat(anonymous.last().id).isEqualTo("anon")
+        assertThat(requestsA.single { it.userId == "seller-a" }.activitiesList.map { it.id }).containsExactly("owned")
+        verify { trackerOffline.delete(1, "Event") }
+        verify { trackerOffline.delete(2, "Event") }
+    }
+
+    @Test
+    fun `queued event of another key without owner should wait without spending a try`() = testScope.runTest {
+        val requests = captureRequests("device-1")
+        val requestsA = mutableListOf<Api.Request>()
+        val retry = otherKeyRetry(requestsA)
+        every { trackerOffline.getAllEvents() } returns listOf(
+            EventOff(1, "waiting", "x", null, null, "t", 0, credential = BRAND_A),
+        )
+
+        retry.uploadEvents()
+        advanceUntilIdle()
+
+        assertThat(requestsA).isEmpty()
+        assertThat(requests).isEmpty()
+        verify(exactly = 0) { trackerOffline.update(1, any(), any()) }
+        verify(exactly = 0) { trackerOffline.delete(1, any()) }
+    }
+
+    @Test
+    fun `queued event of another key without owner should be dropped after the wait limit`() = testScope.runTest {
+        val requests = captureRequests("device-1")
+        val requestsA = mutableListOf<Api.Request>()
+        val retry = otherKeyRetry(requestsA)
+        val waitLimit = TimeUnit.DAYS.toMillis(TrackerRetry.MAX_OTHER_KEY_WAIT_DAYS)
+        val old = Date(System.currentTimeMillis() - waitLimit - TimeUnit.DAYS.toMillis(1)).formatToISO()
+        val recent = Date(System.currentTimeMillis() - waitLimit + TimeUnit.DAYS.toMillis(1)).formatToISO()
+        every { trackerOffline.getAllEvents() } returns listOf(
+            EventOff(1, "old", "x", null, null, old, 0, credential = BRAND_A),
+            EventOff(2, "recent", "x", null, null, recent, 0, credential = BRAND_A),
+            EventOff(3, "old-owned", "x", null, null, old, 0, userId = "seller-a", credential = BRAND_A),
+            EventOff(4, "old-active", "x", null, null, old, 0, userId = "user123"),
+            EventOff(5, "bad-ts", "x", null, null, "t", 0, credential = BRAND_A),
+            EventOff(6, "old-anon", "x", null, null, old, 0, anonymous = true, credential = BRAND_A),
+        )
+
+        retry.uploadEvents()
+        advanceUntilIdle()
+
+        verify { trackerOffline.delete(1, "Event") }
+        verify(exactly = 0) { trackerOffline.delete(2, any()) }
+        verify(exactly = 0) { trackerOffline.update(2, any(), any()) }
+        verify(exactly = 0) { trackerOffline.delete(5, any()) }
+        assertThat(requestsA.single { it.userId == "seller-a" }.activitiesList.map { it.id }).containsExactly("old-owned")
+        assertThat(requestsA.single { it.userId.isEmpty() }.activitiesList.last().id).isEqualTo("old-anon")
+        assertThat(requests.single().activitiesList.map { it.id }).containsExactly("old-active")
+    }
+
+    @Test
+    fun `queued event without owner should go out with the current user when its key is active again`() =
+        testScope.runTest {
+            val requests = captureRequests("device-1")
+            val mapper = ActivityMapper(context)
+            val trackerA = Tracker(
+                trackerOffline, mockClient, mapper, AnonymousState(context), scope = testScope, activeCredential = BRAND_A,
+            )
+            trackerA.id = "user123"
+            val retry = TrackerRetry(trackerA, trackerOffline, mockClient, mapper, 5, testScope)
+            every { trackerOffline.getAllEvents() } returns listOf(
+                EventOff(1, "waiting", "x", null, null, "t", 0, credential = BRAND_A),
+            )
+
+            retry.uploadEvents()
+            advanceUntilIdle()
+
+            assertThat(requests.single { it.userId == "user123" }.activitiesList.map { it.id }).containsExactly("waiting")
+            verify { trackerOffline.delete(1, "Event") }
+        }
+
+    @Test
+    fun `queued event of another key should not carry the pending identify of the active key`() = testScope.runTest {
+        captureRequests("device-1")
+        pendingIdentify()
+        coEvery { mockClient.activity(any()) } throws IOException("fora do ar")
+        val requestsA = mutableListOf<Api.Request>()
+        val retry = otherKeyRetry(requestsA)
+        every { trackerOffline.getAllEvents() } returns listOf(
+            EventOff(1, "owned", "x", null, null, "t", 0, userId = "user123", credential = BRAND_A),
+        )
+
+        retry.uploadEvents()
+        advanceUntilIdle()
+
+        val activities = requestsA.single().activitiesList
+        assertThat(activities.none { it.hasIdentify() }).isTrue()
+        assertThat(activities.map { it.id }).containsExactly("owned")
+        verify(exactly = 0) { trackerOffline.updateIdentify(any(), any()) }
+    }
+
+    @Test
+    fun `queued click of another key should go out with its client`() = testScope.runTest {
+        captureRequests("device-1")
+        val requestsA = mutableListOf<Api.Request>()
+        val retry = otherKeyRetry(requestsA)
+        every { trackerOffline.getAllNotificationRead() } returns listOf(
+            NotificationReadOff(1, "click", "notif1", "seller-a", 0, credential = BRAND_A),
+        )
+
+        retry.uploadEvents()
+        advanceUntilIdle()
+
+        coVerify(exactly = 0) { mockClient.activity(any()) }
+        assertThat(requestsA.single().userId).isEqualTo("seller-a")
+        verify { trackerOffline.delete(1, "NotificationRead") }
+    }
+
+    @Test
+    fun `pending identify of another key should not go out with the active client`() = testScope.runTest {
+        val requests = captureRequests("device-1")
+        every { trackerOffline.getIdentify() } returns storedIdentify().copy(send = false, credential = BRAND_A)
+        every { trackerOffline.getAllEvents() } returns listOf(EventOff(1, "active", "x", null, null, "t", 0))
+
+        trackerRetry.uploadEvents()
+        advanceUntilIdle()
+
+        assertThat(requests.flatMap { it.activitiesList }.none { it.hasIdentify() }).isTrue()
+        assertThat(requests.single { it.userId == "user123" }.activitiesList.map { it.id }).containsExactly("active")
+        verify(exactly = 0) { trackerOffline.updateIdentify(any(), any()) }
+    }
+
+    @Test
+    fun `pending identify should go out before the waiting rows when its key is active again`() = testScope.runTest {
+        val requests = captureRequests("device-1")
+        val mapper = ActivityMapper(context)
+        val trackerA = Tracker(
+            trackerOffline, mockClient, mapper, AnonymousState(context), scope = testScope, activeCredential = BRAND_A,
+        )
+        trackerA.id = "user123"
+        val retry = TrackerRetry(trackerA, trackerOffline, mockClient, mapper, 5, testScope)
+        var stored = storedIdentify().copy(send = false, credential = BRAND_A)
+        every { trackerOffline.getIdentify() } answers { stored }
+        every { trackerOffline.updateIdentify(any(), any()) } answers { stored = stored.copy(send = secondArg()) }
+        every { trackerOffline.getAllEvents() } returns listOf(
+            EventOff(1, "waiting", "x", null, null, "t", 0, credential = BRAND_A),
+        )
+
+        retry.uploadEvents()
+        advanceUntilIdle()
+
+        val activities = requests.flatMap { it.activitiesList }
+        assertThat(activities.indexOfFirst { it.hasIdentify() }).isEqualTo(0)
+        assertThat(activities.indexOfFirst { it.id == "waiting" }).isGreaterThan(0)
+        assertThat(stored.send).isTrue()
+        verify { trackerOffline.delete(1, "Event") }
+    }
+
+    private class OtherBrandSetup(val tracker: Tracker, val retry: TrackerRetry, val offline: TrackerOffline)
+
+    /** Tracker de B montado com o identify de seller-a, gravado com a chave de A, no disco. */
+    private fun brandBWithIdentifyOfA(send: Boolean): OtherBrandSetup {
+        val offline = TrackerOffline(context, useInMemoryDatabase = true, allowMainThreadQueries = true)
+        offline.identify(Identify("seller-a"), send = send, credential = BRAND_A)
+        val mapper = ActivityMapper(context)
+        val trackerB = Tracker(offline, mockClient, mapper, AnonymousState(context), scope = testScope, activeCredential = BRAND_B)
+        val retry = TrackerRetry(trackerB, offline, mockClient, mapper, 5, testScope)
+        trackerB.setTrackerRetry(retry)
+        return OtherBrandSetup(trackerB, retry, offline)
+    }
+
+    @Test
+    fun `event under another key before its identify should not go out as the user of the stored identify`() =
+        testScope.runTest {
+            val requests = captureRequests("device-1")
+            val setup = brandBWithIdentifyOfA(send = false)
+
+            setup.tracker.event(Event("venda-b"))
+            advanceUntilIdle()
+
+            val sent = requests.single { r -> r.activitiesList.any { it.hasTrack() } }
+            assertThat(sent.userId).isEmpty()
+            assertThat(requests.none { it.userId == "seller-a" }).isTrue()
+            assertThat(setup.tracker.idOrNull).isNull()
+            val stored = setup.offline.getIdentify()!!
+            assertThat(stored.id).isEqualTo("seller-a")
+            assertThat(stored.send).isFalse()
+            assertThat(stored.credential).isEqualTo(BRAND_A)
+        }
+
+    @Test
+    fun `token should not go out under another key for the user of the stored identify`() = testScope.runTest {
+        val requests = captureRequests("device-1")
+        AnonymousState(context).lastToken = "token123"
+        val setup = brandBWithIdentifyOfA(send = true)
+
+        setup.retry.uploadEvents()
+        advanceUntilIdle()
+
+        assertThat(requests.none { r -> r.activitiesList.any { it.hasTokenRegister() } }).isTrue()
+        assertThat(setup.tracker.idOrNull).isNull()
+    }
+
+    @Test
+    fun `token should not be resent for the current user when the sent identify on disk is of another key`() =
+        testScope.runTest {
+            val requests = captureRequests("device-1")
+            AnonymousState(context).lastToken = "token123"
+            val setup = brandBWithIdentifyOfA(send = true)
+            advanceUntilIdle()
+            setup.tracker.id = "seller-a"
+
+            setup.retry.uploadEvents()
+            advanceUntilIdle()
+
+            assertThat(requests.none { r -> r.activitiesList.any { it.hasTokenRegister() } }).isTrue()
+        }
+
+    @Test
+    fun `manifest tracker with the same key as the stored identify should keep its user and resend the token`() =
+        testScope.runTest {
+            val requests = captureRequests("device-1")
+            AnonymousState(context).lastToken = "token123"
+            val offline = TrackerOffline(context, useInMemoryDatabase = true, allowMainThreadQueries = true)
+            offline.identify(Identify("seller-a"), send = true, credential = BRAND_A)
+            offline.event(Event("venda-a"), "venda-a", "t", userId = "seller-a", credential = BRAND_A)
+            val mapper = ActivityMapper(context)
+            val manifestTracker = Tracker(
+                offline, mockClient, mapper, AnonymousState(context), scope = testScope, activeCredential = BRAND_A,
+            )
+            val otherKeyClient = mockk<MobileIngestClientInterface>(relaxed = true)
+            val retry = TrackerRetry(manifestTracker, offline, mockClient, mapper, 5, testScope, clientFor = { otherKeyClient })
+            manifestTracker.setTrackerRetry(retry)
+            advanceUntilIdle()
+
+            retry.uploadEvents()
+            advanceUntilIdle()
+
+            assertThat(manifestTracker.idOrNull).isEqualTo("seller-a")
+            val sellerRequests = requests.filter { it.userId == "seller-a" }
+            assertThat(sellerRequests.flatMap { it.activitiesList }.map { it.id }).contains("venda-a")
+            assertThat(sellerRequests.flatMap { it.activitiesList }.any { it.hasTokenRegister() }).isTrue()
+            assertThat(offline.getAllEvents().orEmpty()).isEmpty()
+            coVerify(exactly = 0) { otherKeyClient.activity(any()) }
+        }
+
+    @Test
+    fun `queued event of the active key without owner should not go out as the user of another key`() =
+        testScope.runTest {
+            val requests = captureRequests("device-1")
+            val setup = brandBWithIdentifyOfA(send = true)
+            setup.offline.event(Event("sem-dono"), "sem-dono", "t", credential = BRAND_B)
+
+            setup.retry.uploadEvents()
+            advanceUntilIdle()
+
+            assertThat(requests).isEmpty()
+            assertThat(setup.offline.getAllEvents()!!.single().retry).isEqualTo(0)
+        }
+
+    private class ManifestSetup(
+        val tracker: Tracker,
+        val retry: TrackerRetry,
+        val offline: TrackerOffline,
+        val otherKeyCalls: List<StoredCredential>,
+    )
+
+    /** Tracker como o `Dito.init(context, options)` monta com a chave de A no manifest. */
+    private fun manifestTrackerOfA(
+        offline: TrackerOffline = TrackerOffline(context, useInMemoryDatabase = true, allowMainThreadQueries = true),
+    ): ManifestSetup {
+        val mapper = ActivityMapper(context)
+        val tracker = Tracker(offline, mockClient, mapper, AnonymousState(context), scope = testScope, activeCredential = BRAND_A)
+        val otherKeyCalls = mutableListOf<StoredCredential>()
+        val otherKeyClient = mockk<MobileIngestClientInterface>(relaxed = true)
+        val retry = TrackerRetry(
+            tracker,
+            offline,
+            mockClient,
+            mapper,
+            5,
+            testScope,
+            isOnline = { online },
+            now = { testScope.testScheduler.currentTime },
+        ) {
+            otherKeyCalls += it
+            otherKeyClient
+        }
+        tracker.setTrackerRetry(retry)
+        return ManifestSetup(tracker, retry, offline, otherKeyCalls)
+    }
+
+    @Test
+    fun `manifest tracker should load the pending identify of its key and send it with the active client`() =
+        testScope.runTest {
+            val requests = captureRequests("device-1")
+            val offline = TrackerOffline(context, useInMemoryDatabase = true, allowMainThreadQueries = true)
+            offline.identify(Identify("seller-a"), send = false, credential = BRAND_A)
+            val setup = manifestTrackerOfA(offline)
+            advanceUntilIdle()
+
+            setup.retry.uploadEvents()
+            advanceUntilIdle()
+
+            assertThat(setup.tracker.idOrNull).isEqualTo("seller-a")
+            val identify = requests.single { r -> r.activitiesList.any { it.hasIdentify() } }
+            assertThat(identify.userId).isEqualTo("seller-a")
+            assertThat(offline.getIdentify()!!.send).isTrue()
+            assertThat(setup.otherKeyCalls).isEmpty()
+        }
+
+    @Test
+    fun `click under the manifest tracker should be queued with the manifest key and go out with the active client`() =
+        testScope.runTest {
+            val requests = captureRequests("device-1")
+            online = false
+            coEvery { mockClient.activity(any()) } coAnswers {
+                if (!online) throw IOException("fora do ar")
+                requests += firstArg<Api.Request>()
+                Api.Response.getDefaultInstance()
+            }
+            val setup = manifestTrackerOfA()
+
+            setup.tracker.notificationClick("notif1", "ref", "seller-a")
+            advanceUntilIdle()
+
+            assertThat(setup.offline.getAllNotificationRead()!!.single().credential).isEqualTo(BRAND_A)
+
+            online = true
+            setup.retry.uploadEvents()
+            advanceUntilIdle()
+
+            assertThat(requests.single().userId).isEqualTo("seller-a")
+            assertThat(requests.single().activitiesList.single().hasTrackPushClick()).isTrue()
+            assertThat(setup.offline.getAllNotificationRead().orEmpty()).isEmpty()
+            assertThat(setup.otherKeyCalls).isEmpty()
+        }
+
+    @Test
+    fun `queued rows without user of the manifest key should go out with the active client`() = testScope.runTest {
+        val requests = captureRequests("device-1")
+        val setup = manifestTrackerOfA()
+        setup.offline.event(Event("anonimo"), "anonimo", "t", anonymous = true, credential = BRAND_A)
+        setup.offline.event(Event("sem-dono"), "sem-dono", "t", credential = BRAND_A)
+        advanceUntilIdle()
+        setup.tracker.id = "seller-a"
+
+        setup.retry.uploadEvents()
+        advanceUntilIdle()
+
+        val anonymous = requests.single { it.userId.isEmpty() }.activitiesList
+        assertThat(anonymous.first().hasIdentify()).isTrue()
+        assertThat(anonymous.last().id).isEqualTo("anonimo")
+        assertThat(requests.single { it.userId == "seller-a" }.activitiesList.map { it.id }).containsExactly("sem-dono")
+        assertThat(setup.offline.getAllEvents().orEmpty()).isEmpty()
+        assertThat(setup.otherKeyCalls).isEmpty()
+    }
+
+    @Test
+    fun `queued row without user of another key should wait under the manifest tracker`() = testScope.runTest {
+        val requests = captureRequests("device-1")
+        val setup = manifestTrackerOfA()
+        setup.offline.event(Event("sem-dono-b"), "sem-dono-b", "t", credential = BRAND_B)
+        advanceUntilIdle()
+        setup.tracker.id = "seller-a"
+
+        setup.retry.uploadEvents()
+        advanceUntilIdle()
+
+        assertThat(requests).isEmpty()
+        assertThat(setup.otherKeyCalls).isEmpty()
+        val waiting = setup.offline.getAllEvents()!!.single()
+        assertThat(waiting.activityId).isEqualTo("sem-dono-b")
+        assertThat(waiting.retry).isEqualTo(0)
+    }
+
+    private fun otherKeyRetry(requestsA: MutableList<Api.Request>): TrackerRetry {
+        val clientA = mockk<MobileIngestClientInterface>()
+        coEvery { clientA.activity(capture(requestsA)) } returns Api.Response.getDefaultInstance()
+        return TrackerRetry(tracker, trackerOffline, mockClient, ActivityMapper(context), 5, testScope) {
+            assertThat(it).isEqualTo(BRAND_A)
+            clientA
+        }
+    }
+
+    @Test
     fun `concurrent uploads should send the queued batch once`() = testScope.runTest {
         val requests = captureRequests("device-1")
         var queue = listOf(EventOff(1, "a1", "x", null, null, "t", 0, anonymous = true))
@@ -514,6 +909,24 @@ class TrackerRetryTest {
 
         val activities = setup.requests.flatMap { it.activitiesList }
         assertThat(activities.indexOfFirst { it.hasIdentify() }).isLessThan(activities.indexOfFirst { it.hasTokenRegister() })
+    }
+
+    @Test
+    fun `failed token resend should arm the backoff and go out at its end`() = testScope.runTest {
+        val setup = tokenSetup()
+        online = false
+        setup.tracker.registerToken("token123")
+        advanceUntilIdle()
+        setup.retry.uploadEvents()
+        advanceUntilIdle()
+
+        online = true
+        setup.retry.uploadEvents()
+        advanceTimeBy(1_000)
+        assertThat(setup.requests).isEmpty()
+
+        advanceTimeBy(60_000)
+        assertThat(setup.requests.single().activitiesList.single().tokenRegister.token).isEqualTo("token123")
     }
 
     @Test
@@ -1515,6 +1928,8 @@ class TrackerRetryTest {
     }
 
     private companion object {
+        val BRAND_A = StoredCredential("brand-a-key", "hash-a")
+        val BRAND_B = StoredCredential("brand-b-key", "hash-b")
         const val NOTIF_JSON = """{"dispatch_id":"log1","notification_id":"n1","notification_name":"Campanha"}"""
     }
 }

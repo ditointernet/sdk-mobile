@@ -22,6 +22,8 @@ internal data class IdentifyOffline(
     val location: String?,
     val customDataJson: String?,
     val send: Boolean,
+    val apiKey: String? = null,
+    val hashedSecret: String? = null,
 )
 
 @Dao
@@ -57,6 +59,8 @@ internal data class EventOffline(
     @ColumnInfo(defaultValue = "0") val anonymous: Boolean = false,
     /** user_id de quando a linha entrou na fila; nulo em linha anônima ou anterior à coluna. */
     val userId: String? = null,
+    val apiKey: String? = null,
+    val hashedSecret: String? = null,
 )
 
 @Dao
@@ -91,6 +95,8 @@ internal data class NotificationOffline(
     val notificationName: String? = null,
     /** Hora do enfileiramento; nula em linha anterior à coluna (o reenvio usa a hora atual). */
     val timestamp: String? = null,
+    val apiKey: String? = null,
+    val hashedSecret: String? = null,
 )
 
 @Dao
@@ -141,9 +147,19 @@ internal val OFFLINE_MIGRATION_6_7 = object : Migration(6, 7) {
     }
 }
 
+// Chave com que a linha entrou na fila ou o identify foi gravado; nula nos gravados antes desta migração.
+internal val OFFLINE_MIGRATION_7_8 = object : Migration(7, 8) {
+    override fun migrate(db: SupportSQLiteDatabase) {
+        listOf("identify", "event", "notification").forEach { table ->
+            db.execSQL("ALTER TABLE $table ADD COLUMN apiKey TEXT")
+            db.execSQL("ALTER TABLE $table ADD COLUMN hashedSecret TEXT")
+        }
+    }
+}
+
 @Database(
     entities = [IdentifyOffline::class, EventOffline::class, NotificationOffline::class],
-    version = 7,
+    version = 8,
     exportSchema = false,
 )
 internal abstract class DitoSqlHelper : RoomDatabase() {

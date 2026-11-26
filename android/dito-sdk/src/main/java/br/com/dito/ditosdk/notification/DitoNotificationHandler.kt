@@ -91,7 +91,7 @@ class DitoNotificationHandler(private val context: Context) {
         if (notificationId.isNotEmpty()) {
             try {
                 if (!Dito.isInitialized()) {
-                    Dito.init(context, null)
+                    Dito.initInBackground(context)
                 }
 
                 val notificationData = NotificationReadData(
@@ -153,7 +153,7 @@ class DitoNotificationHandler(private val context: Context) {
         Log.d(TAG, "New FCM token received")
         try {
             if (!Dito.isInitialized()) {
-                Dito.init(context, null)
+                Dito.initInBackground(context)
             }
             Dito.registerDevice(token)
         } catch (e: Exception) {

@@ -139,6 +139,9 @@ object Dito {
      * `context.packageName` como bundle. Caso contrário, usa o modelo legado
      * (`platform_api_key` + `sha1_signature` da secret).
      *
+     * A credencial fica gravada no aparelho (a secret só como hash) para o processo aberto por um
+     * push com o app fechado, quando o manifest não traz `br.com.dito.API_KEY`.
+     *
      * @param context Contexto da aplicação Android
      * @param apiKey Chave da plataforma ou, no fluxo novo, valor da X-Api-Key
      * @param apiSecret Secret do modelo legado; vazio ou omitido ativa o fluxo X-Api-Key
@@ -149,11 +152,47 @@ object Dito {
         if (context == null) throw RuntimeException("Context is not available")
         this.applicationContext = context.applicationContext
         val hibridMode = resolveHibridMode(context)
-        if (apiSecret.isNotEmpty()) {
-            configureTracker(context, options, apiKey, apiSecret, hibridMode)
-        } else {
-            configureTrackerXApiKey(context, options, apiKey, hibridMode)
+        val hashedSecret = if (apiSecret.isEmpty()) "" else DitoSDKUtils.SHA1(apiSecret)
+        // Gravada antes e no mesmo lock do initInBackground: um init do push que corre junto não monta
+        // o Tracker com a chave anterior por cima deste.
+        synchronized(this) {
+            DitoCredentialStore.save(context, StoredCredential(apiKey, hashedSecret))
+            if (apiSecret.isNotEmpty()) {
+                configureTracker(context, options, apiKey, apiSecret, hibridMode)
+            } else {
+                configureTrackerXApiKey(context, options, apiKey, hibridMode)
+            }
         }
+    }
+
+    /**
+     * Init dos pontos que rodam sem o app (push com o app fechado): chave do manifest se houver,
+     * senão a última recebida no [init] em código. Sem nenhuma das duas, não inicializa.
+     */
+    // No mesmo lock do init em código, que grava a credencial antes de montar o Tracker: a lida aqui é
+    // sempre a do último init, e um init que chega depois monta o dele por cima.
+    @Synchronized
+    internal fun initInBackground(context: Context) {
+        if (resolveManifestApiKey(context).isNotEmpty()) {
+            init(context, null)
+            return
+        }
+        val stored = DitoCredentialStore.load(context) ?: return
+        this.applicationContext = context.applicationContext
+        val hibridMode = resolveHibridMode(context)
+        if (stored.hashedSecret.isEmpty()) {
+            configureTrackerXApiKey(context, null, stored.apiKey, hibridMode)
+            return
+        }
+        this.apiKey = stored.apiKey
+        this.apiSecret = stored.hashedSecret
+        this.hibridMode = hibridMode
+        configureLegacyTracker(context, null, stored.apiKey, stored.hashedSecret)
+    }
+
+    private fun resolveManifestApiKey(context: Context): String {
+        val appInfo = context.packageManager.getApplicationInfo(context.packageName, PackageManager.GET_META_DATA)
+        return appInfo.metaData?.getString("br.com.dito.API_KEY", "") ?: ""
     }
 
     private fun resolveHibridMode(context: Context?): String {
@@ -177,28 +216,52 @@ object Dito {
         if (apiKey.isEmpty() || apiSecret.isEmpty()) {
             throw RuntimeException("É preciso configurar API_KEY e API_SECRET no AndroidManifest.")
         }
-        val hashedSecret = DitoSDKUtils.SHA1(apiSecret)
-        configureTracker(options, "legacy:$apiKey:$hashedSecret:${context.packageName}") {
-            MobileIngestClient.withLegacyAuth(apiKey, hashedSecret, context.packageName, options?.httpClientBuilder)
-        }
+        configureLegacyTracker(context, options, apiKey, DitoSDKUtils.SHA1(apiSecret))
     }
 
-    private fun configureTrackerXApiKey(context: Context, options: Options?, xApiKey: String, hibridMode: String) {
+    private fun configureLegacyTracker(
+        context: Context,
+        options: Options?,
+        apiKey: String,
+        hashedSecret: String,
+    ) {
+        val signature = "legacy:$apiKey:$hashedSecret:${context.packageName}"
+        configureTracker(options, signature, StoredCredential(apiKey, hashedSecret))
+    }
+
+    private fun configureTrackerXApiKey(
+        context: Context,
+        options: Options?,
+        xApiKey: String,
+        hibridMode: String,
+    ) {
         if (xApiKey.isEmpty()) {
             throw RuntimeException("API_KEY é obrigatório.")
         }
         this.apiKey = xApiKey
         this.apiSecret = ""
         this.hibridMode = hibridMode
-        configureTracker(options, "x-api-key:$xApiKey:${context.packageName}") {
-            MobileIngestClient.withXApiKey(xApiKey, context.packageName, options?.httpClientBuilder)
-        }
+        val signature = "x-api-key:$xApiKey:${context.packageName}"
+        configureTracker(options, signature, StoredCredential(xApiKey, ""))
     }
 
+    private fun createClient(options: Options?, credential: StoredCredential): MobileIngestClientInterface =
+        if (credential.hashedSecret.isEmpty()) {
+            MobileIngestClient.withXApiKey(credential.apiKey, applicationContext.packageName, options?.httpClientBuilder)
+        } else {
+            MobileIngestClient.withLegacyAuth(
+                credential.apiKey,
+                credential.hashedSecret,
+                applicationContext.packageName,
+                options?.httpClientBuilder,
+            )
+        }
+
+    @Synchronized
     private fun configureTracker(
         options: Options?,
         signature: String,
-        createClient: () -> MobileIngestClientInterface,
+        credential: StoredCredential,
     ) {
         val debug = options?.debug == true
         val retry = options?.retry ?: 5
@@ -210,10 +273,13 @@ object Dito {
         }
         trackerSignature = null
         if (::tracker.isInitialized) tracker.close()
-        val client = createClient()
+        val client = createClient(options, credential)
         val mapper = ActivityMapper(applicationContext)
         val trackerOffline = TrackerOffline(applicationContext)
-        tracker = Tracker(trackerOffline, client, mapper, AnonymousState(applicationContext), debug = debug)
+        tracker = Tracker(
+            trackerOffline, client, mapper, AnonymousState(applicationContext),
+            debug = debug, activeCredential = credential,
+        )
         // A passada adiada usa o mesmo critério de rede do gatilho. Atribuído antes do primeiro
         // uploadEvents, que é o que pode chegar a consultá-lo.
         lateinit var connectivityTrigger: ConnectivityRetryTrigger
@@ -224,7 +290,7 @@ object Dito {
             mapper,
             retry,
             isOnline = { connectivityTrigger.isOnline() },
-        )
+        ) { createClient(options, it) }
         // applicationContext: o callback fica preso no ConnectivityManager até o close e não pode segurar uma Activity.
         connectivityTrigger = ConnectivityRetryTrigger(applicationContext, trackerRetry::uploadEventsOnReconnect)
         tracker.setTrackerRetry(trackerRetry)
@@ -481,8 +547,10 @@ object Dito {
         DitoDatabase.getInstance(applicationContext).ditoNotificationDao().markAsRead(id)
     }
 
+    // Com o Tracker já montado: quem vê `true` pode chamar o tracker sem pegar o lateinit vazio.
+    @Synchronized
     internal fun isInitialized(): Boolean =
-        ::apiKey.isInitialized && apiKey.isNotEmpty() && ::apiSecret.isInitialized
+        ::apiKey.isInitialized && apiKey.isNotEmpty() && ::apiSecret.isInitialized && ::tracker.isInitialized
 
     /**
      * Retorna o valor de `br.com.dito.HIBRID_MODE` usado na inicialização (default `"OFF"`).

@@ -4,6 +4,7 @@ import android.os.SystemClock
 import android.util.Log
 import br.com.dito.ditosdk.EventOff
 import br.com.dito.ditosdk.NotificationReadOff
+import br.com.dito.ditosdk.StoredCredential
 import br.com.dito.ditosdk.service.ActivityMapper
 import br.com.dito.ditosdk.service.MobileIngestClientInterface
 import br.com.dito.ditosdk.utils.parseISO
@@ -25,7 +26,10 @@ internal class TrackerRetry(
     private val scope: CoroutineScope = CoroutineScope(Dispatchers.IO + SupervisorJob()),
     private val isOnline: () -> Boolean = { true },
     private val now: () -> Long = SystemClock::elapsedRealtime,
+    private val clientFor: (StoredCredential) -> MobileIngestClientInterface = { client },
 ) {
+
+    private val otherKeyClients = mutableMapOf<StoredCredential, MobileIngestClientInterface>()
 
     private val passLock = Any()
     private var passRunning = false
@@ -119,7 +123,10 @@ internal class TrackerRetry(
         }
     }
 
-    /** `true` se algum envio falhou e gastou tentativa; `null` se a passada não rodou. */
+    /**
+     * `true` se algum envio falhou: gastou tentativa ou, no reenvio do token, só arma a espera da fila;
+     * `null` se a passada não rodou.
+     */
     private suspend fun runPass(): Boolean? {
         // Sem device_id nada sai nem gasta tentativa; a fila só é podada até ele aparecer.
         // deviceIdForFlush: esta passada já drena, o aviso de chegada só enfileiraria outra.
@@ -133,12 +140,13 @@ internal class TrackerRetry(
         val eventsFailed = checkEvent(identifyFailedFor, held)
         val clicksFailed = checkNotificationRead()
         val heldFailed = identifyFailedFor != null && settleHeld(held, identifyFailedFor)
-        checkToken()
-        return heldFailed || eventsFailed || clicksFailed
+        val tokenFailed = checkToken()
+        return heldFailed || eventsFailed || clicksFailed || tokenFailed
     }
 
     fun close() {
         scope.cancel()
+        synchronized(this) { otherKeyClients.clear() }
     }
 
     // Roda dentro da passada (single-flight): não concorre com o envio da fila.
@@ -167,6 +175,9 @@ internal class TrackerRetry(
         tracker.awaitIdentifyPersisted()
         val identifyOff = tracker.readIdentify() ?: return null
         if (identifyOff.send) return null
+        // Identify de outra chave não sai com o client ativo: espera aquela chave voltar, sem gastar
+        // tentativa, e aí sai antes das linhas dela que ficaram paradas.
+        if (tracker.isOtherKey(identifyOff.credential)) return null
         return try {
             val identify = mapper.fromIdentifyOff(identifyOff)
             val activity = mapper.mapIdentify(identify)
@@ -181,11 +192,11 @@ internal class TrackerRetry(
         }
     }
 
-    // O token só sai com o identify do usuário já aceito; senão quem reenvia é o checkIdentify.
-    private suspend fun checkToken() {
-        val userId = tracker.awaitId() ?: return
+    /** O token só sai com o identify do usuário já aceito; senão quem reenvia é o checkIdentify. `true` se falhou. */
+    private suspend fun checkToken(): Boolean {
+        val userId = tracker.awaitId() ?: return false
         val stored = tracker.readIdentify()
-        if (stored?.id == userId && stored.send) tracker.registerLastToken(userId)
+        return stored?.id == userId && stored.send && !isOtherKey(stored.credential) && !tracker.registerLastToken(userId)
     }
 
     /**
@@ -209,8 +220,10 @@ internal class TrackerRetry(
             trackerOffline.delete(it.id, "Event")
         }
 
-        val (anonymous, owned) = live.partition { it.anonymous }
-        var failed = anonymous.isNotEmpty() && !sendEventsBatch(anonymous, null)
+        val (otherKey, active) = live.partition { isOtherKey(it.credential) }
+        var failed = sendOtherKeyEvents(otherKey)
+        val (anonymous, owned) = active.partition { it.anonymous }
+        if (anonymous.isNotEmpty() && !sendEventsBatch(anonymous, null)) failed = true
         // Cada linha sai com o user_id de quando entrou na fila; as anteriores à coluna, com o atual.
         val (withOwner, legacy) = owned.partition { it.userId != null }
         fun sendable(rows: List<EventOff>, owner: String): List<EventOff> {
@@ -233,6 +246,34 @@ internal class TrackerRetry(
         return (batch.isNotEmpty() && !sendEventsBatch(batch, userId)) || failed
     }
 
+    // Linha de outra chave sem user_id esperava o identify, que é daquela chave: fica parada, sem gastar
+    // tentativa, até ela voltar a ser a ativa ou passar de MAX_OTHER_KEY_WAIT_DAYS.
+    private suspend fun sendOtherKeyEvents(rows: List<EventOff>): Boolean {
+        val (sendable, waiting) = rows.partition { it.anonymous || it.userId != null }
+        dropStaleWaiting(waiting)
+        var failed = false
+        sendable.groupBy { it.credential!! to it.userId }
+            .forEach { (key, batch) ->
+                if (!sendEventsBatch(batch, key.second, otherKeyClientOf(key.first))) failed = true
+            }
+        return failed
+    }
+
+    private fun dropStaleWaiting(rows: List<EventOff>) {
+        val cutoff = System.currentTimeMillis() - TimeUnit.DAYS.toMillis(MAX_OTHER_KEY_WAIT_DAYS)
+        val stale = rows.filter { (parseISO(it.timestamp)?.time ?: cutoff) < cutoff }
+        stale.forEach { trackerOffline.delete(it.id, "Event") }
+        if (stale.isNotEmpty()) {
+            Log.w("TrackerRetry", "${stale.size} evento(s) de outra chave sem usuário descartado(s) da fila.")
+        }
+    }
+
+    private fun isOtherKey(credential: StoredCredential?): Boolean = tracker.isOtherKey(credential)
+
+    @Synchronized
+    private fun otherKeyClientOf(credential: StoredCredential): MobileIngestClientInterface =
+        otherKeyClients.getOrPut(credential) { clientFor(credential) }
+
     /**
      * Fim da passada para os eventos segurados por [checkEvent]. Identify ainda pendente: gastam uma
      * tentativa, para um identify recusado sempre não prender a fila sem limite; `true` (falha). Se
@@ -247,7 +288,11 @@ internal class TrackerRetry(
         return rows.isNotEmpty() && !sendEventsBatch(rows, owner)
     }
 
-    private suspend fun sendEventsBatch(events: List<EventOff>, userId: String?): Boolean {
+    private suspend fun sendEventsBatch(
+        events: List<EventOff>,
+        userId: String?,
+        otherKeyClient: MobileIngestClientInterface? = null,
+    ): Boolean {
         val activities = events.map { eventOff ->
             val event = mapper.eventFromOffline(
                 eventOff.action,
@@ -271,7 +316,13 @@ internal class TrackerRetry(
         }
         return try {
             // Como no envio ao vivo, o recebimento vai com o identify do dono do push.
-            tracker.send(userId, activities, null, identifyFirst = events.any { it.action == PUSH_RECEIVE_EVENT })
+            tracker.send(
+                userId,
+                activities,
+                null,
+                identifyFirst = events.any { it.action == PUSH_RECEIVE_EVENT },
+                otherKeyClient = otherKeyClient,
+            )
             events.forEach { trackerOffline.delete(it.id, "Event") }
             true
         } catch (e: Exception) {
@@ -286,20 +337,27 @@ internal class TrackerRetry(
         notifications.filter { it.retry >= maxRetry }
             .forEach { trackerOffline.delete(it.id, "NotificationRead") }
 
-        // O identifier é o user_id do push: o clique sai com ele, logado ou não.
+        // O identifier é o user_id do push: o clique sai com ele, logado ou não, com a chave da linha.
         val (withOwner, legacy) = notifications.filter { it.retry < maxRetry }.partition { it.identifier.isNotEmpty() }
         var failed = false
-        withOwner.groupBy { it.identifier }.forEach { (owner, rows) -> if (!sendNotificationsBatch(rows, owner)) failed = true }
+        withOwner.groupBy { it.credential to it.identifier }.forEach { (key, rows) ->
+            val rowClient = key.first?.takeIf(::isOtherKey)?.let(::otherKeyClientOf) ?: client
+            if (!sendNotificationsBatch(rows, key.second, rowClient)) failed = true
+        }
         if (legacy.isEmpty()) return failed
 
         val userId = tracker.awaitId() ?: run {
             Log.e("TrackerRetry", "Antes de enviar um evento é preciso identificar o usuário.")
             return failed
         }
-        return !sendNotificationsBatch(legacy, userId) || failed
+        return !sendNotificationsBatch(legacy, userId, client) || failed
     }
 
-    private suspend fun sendNotificationsBatch(notifications: List<NotificationReadOff>, userId: String): Boolean {
+    private suspend fun sendNotificationsBatch(
+        notifications: List<NotificationReadOff>,
+        userId: String,
+        client: MobileIngestClientInterface,
+    ): Boolean {
         val activities = notifications.map { notif ->
             mapper.mapNotificationClick(
                 notif.notificationId,
@@ -330,5 +388,8 @@ internal class TrackerRetry(
 
         /** Idade máxima de um evento na fila enquanto não há device_id. */
         const val MAX_QUEUE_AGE_DAYS_WITHOUT_DEVICE_ID = 30L
+
+        /** Idade máxima, pela hora do evento, de um evento de outra chave sem usuário parado na fila. */
+        const val MAX_OTHER_KEY_WAIT_DAYS = 30L
     }
 }

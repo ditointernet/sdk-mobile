@@ -3,8 +3,10 @@ package br.com.dito.ditosdk
 import android.content.Context
 import android.content.pm.ApplicationInfo
 import android.content.pm.PackageManager
+import android.provider.Settings
 import androidx.test.core.app.ApplicationProvider
 import br.com.dito.ditosdk.tracking.TrackerRetry
+import br.com.dito.ditosdk.utils.DitoSDKUtils
 import com.google.common.truth.Truth.assertThat
 import io.mockk.*
 import kotlinx.coroutines.delay
@@ -14,6 +16,9 @@ import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import kotlin.concurrent.thread
 import kotlin.test.assertFailsWith
 
 @RunWith(RobolectricTestRunner::class)
@@ -220,6 +225,166 @@ class DitoTest {
         Dito.init(manifestContext(apiKey = "key", apiSecret = "secret"), "key", "secret", Options(httpClientBuilder = { }))
 
         assertThat(currentTracker()).isNotSameInstanceAs(tracker)
+    }
+
+    private fun currentSignature(): String? {
+        val field = Dito::class.java.getDeclaredField("trackerSignature")
+        field.isAccessible = true
+        return field.get(null) as String?
+    }
+
+    @Test
+    fun `init in code stores the mobile key`() {
+        Dito.init(context, "mobile-key")
+
+        assertThat(DitoCredentialStore.load(context)).isEqualTo(StoredCredential("mobile-key", ""))
+    }
+
+    @Test
+    fun `init in code with secret stores only the secret hash`() {
+        Dito.init(context, "key", "raw-secret")
+
+        val stored = context.getSharedPreferences(DitoCredentialStore.PREFERENCES_NAME, Context.MODE_PRIVATE).all
+        assertThat(DitoCredentialStore.load(context))
+            .isEqualTo(StoredCredential("key", DitoSDKUtils.SHA1("raw-secret")))
+        assertThat(stored.values).doesNotContain("raw-secret")
+    }
+
+    @Test
+    fun `init in code without a key stores nothing`() {
+        assertFailsWith<RuntimeException> { Dito.init(context, "") }
+
+        assertThat(DitoCredentialStore.load(context)).isNull()
+    }
+
+    @Test
+    fun `background init prefers the manifest credential over the stored one`() {
+        DitoCredentialStore.save(context, StoredCredential("stored-key", ""))
+
+        Dito.initInBackground(manifestContext(apiKey = "manifest-key", apiSecret = "secret"))
+
+        assertThat(currentSignature())
+            .isEqualTo("legacy:manifest-key:${DitoSDKUtils.SHA1("secret")}:test.package")
+    }
+
+    @Test
+    fun `background init with a manifest credential matches the manifest init`() {
+        Dito.init(manifestContext(apiKey = "manifest-key", apiSecret = null), null)
+        val manifestSignature = currentSignature()
+        setField("trackerSignature", null)
+
+        Dito.initInBackground(manifestContext(apiKey = "manifest-key", apiSecret = null))
+
+        assertThat(currentSignature()).isEqualTo(manifestSignature)
+    }
+
+    @Test
+    fun `background init without manifest uses the stored mobile key`() {
+        DitoCredentialStore.save(context, StoredCredential("stored-key", ""))
+
+        Dito.initInBackground(context)
+
+        assertThat(Dito.isInitialized()).isTrue()
+        assertThat(currentSignature()).isEqualTo("x-api-key:stored-key:${context.packageName}")
+    }
+
+    @Test
+    fun `background init without manifest uses the stored legacy hash`() {
+        DitoCredentialStore.save(context, StoredCredential("key", "hashed"))
+
+        Dito.initInBackground(context)
+
+        assertThat(Dito.isInitialized()).isTrue()
+        assertThat(currentSignature()).isEqualTo("legacy:key:hashed:${context.packageName}")
+    }
+
+    @Test
+    fun `background init that read the previous key should not replace the tracker of a newer init`() {
+        DitoCredentialStore.save(context, StoredCredential("brand-a-key", ""))
+        val loading = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        mockkObject(DitoCredentialStore)
+        every { DitoCredentialStore.load(any()) } answers {
+            val stored = callOriginal()
+            loading.countDown()
+            release.await(5, TimeUnit.SECONDS)
+            stored
+        }
+        try {
+            val background = thread { Dito.initInBackground(context) }
+            assertThat(loading.await(5, TimeUnit.SECONDS)).isTrue()
+            val newer = thread { Dito.init(context, "brand-b-key") }
+            awaitInitDoneOrWaitingLock(newer)
+            release.countDown()
+            background.join(5_000)
+            newer.join(5_000)
+        } finally {
+            unmockkObject(DitoCredentialStore)
+        }
+
+        assertThat(currentSignature()).isEqualTo("x-api-key:brand-b-key:${context.packageName}")
+        assertThat(DitoCredentialStore.load(context)).isEqualTo(StoredCredential("brand-b-key", ""))
+    }
+
+    /** Até [init] terminar ou parar no lock do próprio `Dito.init`. */
+    private fun awaitInitDoneOrWaitingLock(init: Thread) {
+        val deadline = System.currentTimeMillis() + 5_000
+        while (init.state != Thread.State.TERMINATED && !init.waitingLockOfDitoInit()) {
+            check(System.currentTimeMillis() < deadline) { "init mais novo não terminou nem esperou o lock em 5s" }
+            Thread.yield()
+        }
+    }
+
+    private fun Thread.waitingLockOfDitoInit(): Boolean =
+        state == Thread.State.BLOCKED && stackTrace.firstOrNull()?.let { it.className == Dito::class.java.name && it.methodName == "init" } == true
+
+    @Test
+    fun `background init without any credential does nothing`() {
+        Dito.initInBackground(context)
+
+        assertThat(Dito.isInitialized()).isFalse()
+        assertThat(currentSignature()).isNull()
+    }
+
+    private fun activeCredentialOfCurrentTracker(): StoredCredential? {
+        val tracker = currentTracker()!!
+        val field = tracker.javaClass.getDeclaredField("activeCredential")
+        field.isAccessible = true
+        return field.get(tracker) as StoredCredential?
+    }
+
+    /** Manifest com a chave e, no aparelho, outra chave guardada por um init em código anterior. */
+    private fun manifestContextWithStoredKey(apiKey: String, apiSecret: String?): Context {
+        val manifest = manifestContext(apiKey, apiSecret)
+        every { manifest.getSharedPreferences(any(), any()) } answers {
+            context.getSharedPreferences(firstArg<String>(), secondArg<Int>())
+        }
+        DitoCredentialStore.save(manifest, StoredCredential("stored-key", "stored-hash"))
+        return manifest
+    }
+
+    @Test
+    fun `manifest init with only the key should build the tracker with the manifest key`() {
+        Dito.init(manifestContextWithStoredKey(apiKey = "manifest-key", apiSecret = null), Options())
+
+        assertThat(activeCredentialOfCurrentTracker()).isEqualTo(StoredCredential("manifest-key", ""))
+    }
+
+    @Test
+    fun `manifest init with key and secret should build the tracker with the key and the secret hash`() {
+        Dito.init(manifestContextWithStoredKey(apiKey = "manifest-key", apiSecret = "secret"), Options())
+
+        assertThat(activeCredentialOfCurrentTracker())
+            .isEqualTo(StoredCredential("manifest-key", DitoSDKUtils.SHA1("secret")))
+    }
+
+    @Test
+    fun `init in code should build the tracker with the key of the code`() {
+        Settings.Secure.putString(context.contentResolver, Settings.Secure.ANDROID_ID, "device-1")
+
+        Dito.init(context, "code-key", options = Options())
+
+        assertThat(activeCredentialOfCurrentTracker()).isEqualTo(StoredCredential("code-key", ""))
     }
 
     private fun manifestContext(apiKey: String?, apiSecret: String?): Context {

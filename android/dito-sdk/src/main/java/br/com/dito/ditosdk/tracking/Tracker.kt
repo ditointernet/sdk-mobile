@@ -7,6 +7,7 @@ import br.com.dito.ditosdk.Dito
 import br.com.dito.ditosdk.Event
 import br.com.dito.ditosdk.Identify
 import br.com.dito.ditosdk.IdentifyOff
+import br.com.dito.ditosdk.StoredCredential
 import br.com.dito.ditosdk.service.ActivityMapper
 import br.com.dito.ditosdk.service.MobileIngestClientInterface
 import br.com.dito.ditosdk.utils.formatToISOMillis
@@ -33,6 +34,8 @@ internal class Tracker(
     private val anonymousState: AnonymousState,
     private val debug: Boolean = false,
     private val scope: CoroutineScope = CoroutineScope(Dispatchers.IO + SupervisorJob()),
+    /** Chave que o client deste Tracker usa, do manifest ou do código. Vai em cada linha que entra na fila. */
+    private val activeCredential: StoredCredential? = null,
 ) {
 
     @Volatile
@@ -82,7 +85,10 @@ internal class Tracker(
     }
 
     private fun loadIdentify(): Job = scope.launch {
-        val stored = trackerOffline.getIdentify()?.takeIf { it.id.isNotBlank() } ?: return@launch
+        // Identify gravado com outra chave é de outra marca: o usuário dele não vale aqui, e a fila sem dono
+        // desta chave espera um identify nela. Ele fica no disco para quando aquela chave voltar.
+        val stored = trackerOffline.getIdentify()?.takeIf { it.id.isNotBlank() && !isOtherKey(it.credential) }
+            ?: return@launch
         // Um `identify()` ou `logout()` concorrente é mais novo que o disco: não sobrescreve.
         synchronized(idLock) {
             if (id == null && !loggedOut) id = stored.id
@@ -155,7 +161,7 @@ internal class Tracker(
     // Um logout() ou outro identify(), mesmo do mesmo usuário, durante o request não pode ter o disco
     // sobrescrito por este identify.
     private suspend fun persistIfCurrent(identify: Identify, gen: Int, send: Boolean): Boolean = identifyDisk.withLock {
-        synchronized(idLock) { generation == gen }.also { if (it) trackerOffline.identify(identify, send) }
+        synchronized(idLock) { generation == gen }.also { if (it) trackerOffline.identify(identify, send, activeCredential) }
     }
 
     fun event(event: Event, callback: ((OperationStatus?, Throwable?) -> Unit)? = null) {
@@ -182,19 +188,33 @@ internal class Tracker(
         if (exception is UninitializedPropertyAccessException) {
             Log.e("Tracker", "Antes de enviar um evento é preciso identificar o usuário.")
         }
-        trackerOffline.event(event, activityId, at, anonymous = userId == null, userId = owner)
+        trackerOffline.event(event, activityId, at, anonymous = userId == null, userId = owner, credential = activeCredential)
     }
 
-    /** @param identifyFirst sem identify pendente deste usuário, manda antes um identify só com o id. */
-    internal suspend fun send(userId: String?, activities: List<Api.Activity>, token: String?, identifyFirst: Boolean = false) {
+    /**
+     * @param identifyFirst sem identify pendente deste usuário, manda antes um identify só com o id.
+     * @param otherKeyClient client de uma linha da fila gravada com outra chave: o identify pendente e
+     *   a marca do identify anônimo no aparelho são da chave ativa e não vão com ela.
+     */
+    internal suspend fun send(
+        userId: String?,
+        activities: List<Api.Activity>,
+        token: String?,
+        identifyFirst: Boolean = false,
+        otherKeyClient: MobileIngestClientInterface? = null,
+    ) {
+        if (otherKeyClient != null) {
+            sendWithOtherKey(otherKeyClient, userId, activities, token, identifyFirst)
+            return
+        }
         if (userId == null) {
             sendAnonymous(activities, token)
             return
         }
         // Identify deste usuário ainda não enviado vai antes, no mesmo request: o backend não pode
-        // receber atividade de um user_id que ainda não conhece.
+        // receber atividade de um user_id que ainda não conhece. O de outra chave espera ela voltar.
         awaitIdentifyPersisted()
-        val pending = readIdentify()?.takeIf { it.id == userId && !it.send }
+        val pending = readIdentify()?.takeIf { it.id == userId && !it.send && !isOtherKey(it.credential) }
         if (pending == null) {
             val all = if (identifyFirst) listOf(mapper.mapIdentify(Identify(userId))) + activities else activities
             client.activity(mapper.buildRequest(userId, all, token))
@@ -206,6 +226,25 @@ internal class Tracker(
         // Como no reenvio do identify pela fila; um register neste request já levou o token.
         if (id == userId && activities.none { it.hasTokenRegister() }) registerLastToken(userId)
     }
+
+    private suspend fun sendWithOtherKey(
+        client: MobileIngestClientInterface,
+        userId: String?,
+        activities: List<Api.Activity>,
+        token: String?,
+        identifyFirst: Boolean,
+    ) {
+        val identify = when {
+            userId == null -> mapper.mapAnonymousIdentify()
+            identifyFirst -> mapper.mapIdentify(Identify(userId))
+            else -> null
+        }
+        client.activity(mapper.buildRequest(userId.orEmpty(), listOfNotNull(identify) + activities, token))
+    }
+
+    /** Linha da fila ou identify gravado com uma chave que não é a deste Tracker. */
+    internal fun isOtherKey(credential: StoredCredential?): Boolean =
+        credential != null && credential != activeCredential
 
     /** Espera o identify mais novo chegar ao disco: quem lê o pendente antes disso pode pegar um antigo. */
     internal suspend fun awaitIdentifyPersisted() = synchronized(idLock) { identifyPersisted }.await()
@@ -254,16 +293,19 @@ internal class Tracker(
         }
     }
 
-    internal suspend fun registerLastToken(userId: String) {
-        val token = anonymousState.lastToken ?: return
+    /** `false` se o reenvio do token falhou. */
+    internal suspend fun registerLastToken(userId: String): Boolean {
+        val token = anonymousState.lastToken ?: return true
         val confirmed = synchronized(idLock) {
             anonymousState.confirmedUserId == userId && anonymousState.confirmedToken == token
         }
-        if (confirmed) return
-        try {
+        if (confirmed) return true
+        return try {
             registerFor(userId, token)
+            true
         } catch (e: Exception) {
             Log.e("Tracker", "Falha ao reenviar o token após o identify.", e)
+            false
         }
     }
 
@@ -358,9 +400,9 @@ internal class Tracker(
                 Log.e("Tracker", "Falha ao enviar a entrega da notificação ${data.notificationId}.", e)
                 // Push do aparelho anônimo volta pelo caminho anônimo (user_id vazio + identify anônimo).
                 if (data.userId.equals(anonymousUserId(), ignoreCase = true)) {
-                    trackerOffline.event(trackEvent, activityId, receivedAt, anonymous = true)
+                    trackerOffline.event(trackEvent, activityId, receivedAt, anonymous = true, credential = activeCredential)
                 } else {
-                    trackerOffline.event(trackEvent, activityId, receivedAt, userId = data.userId)
+                    trackerOffline.event(trackEvent, activityId, receivedAt, userId = data.userId, credential = activeCredential)
                 }
             }
         }
@@ -397,7 +439,9 @@ internal class Tracker(
                 trackerRetry?.uploadEventsAfterLiveSuccess()
             } catch (e: Exception) {
                 Log.e("Tracker", "Falha ao enviar o clique da notificação $notificationId; enfileirado para retry.", e)
-                trackerOffline.notificationRead(activityId, notificationId, userId, clickedAt, data, logId, notificationName)
+                trackerOffline.notificationRead(
+                    activityId, notificationId, userId, clickedAt, data, logId, notificationName, activeCredential,
+                )
             }
         }
     }

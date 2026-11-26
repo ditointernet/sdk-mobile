@@ -61,3 +61,14 @@ A SDK continua funcionando; o reenvio volta a acontecer só na abertura do app e
 Antes, `createdAt` era preenchido na criação do `Event`, e um `Event` reusado em vários `Dito.track(...)` saía sempre com a hora da criação. Agora, como no iOS, ele fica `null` e a SDK usa a hora de cada `track`, sem alterar o objeto. Um `createdAt` preenchido pelo app continua sendo respeitado.
 
 Quem lia `event.createdAt` logo após criar o `Event` passa a ver `null`.
+
+## Fila offline e identify separados por chave
+
+A fila offline e o identify guardado passam a registrar com qual chave foram gravados (a do `AndroidManifest` ou a do `Dito.init` em código). Usar a mesma chave nos dois lugares continua funcionando como antes.
+
+Trocar a chave entre versões do app (outra `API_KEY`, ou a migração de `API_KEY` + `API_SECRET` para X-Api-Key) passa a ser tratado como troca de marca:
+
+- o usuário gravado com a chave anterior não é carregado: os eventos saem anônimos até o app chamar `identify` de novo;
+- os eventos que ficaram na fila com a chave anterior são enviados com ela, e não com a nova.
+
+Para quem atualiza a partir desta versão, a fila e o identify gravados antes dela contam como da chave em uso.
