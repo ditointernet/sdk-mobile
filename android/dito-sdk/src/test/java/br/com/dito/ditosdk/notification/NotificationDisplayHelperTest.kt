@@ -1,5 +1,6 @@
 package br.com.dito.ditosdk.notification
 
+import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.content.Context
@@ -295,11 +296,33 @@ class NotificationDisplayHelperTest {
         assertThat(NotificationDisplayHelper.downloadImage("   ")).isNull()
     }
 
+    @Test
+    fun `showNotification silent posts the notification without alerting`() {
+        // Act
+        showNotification(silent = true)
+
+        // Assert
+        val notification = shadowOf(notificationManager).allNotifications.single()
+        assertThat(notification.groupAlertBehavior).isEqualTo(Notification.GROUP_ALERT_SUMMARY)
+        assertThat(notification.sound).isNull()
+    }
+
+    @Test
+    fun `showNotification alerts by default`() {
+        // Act
+        showNotification()
+
+        // Assert
+        val notification = shadowOf(notificationManager).allNotifications.single()
+        assertThat(notification.groupAlertBehavior).isEqualTo(Notification.GROUP_ALERT_ALL)
+    }
+
     private fun showNotification(
         imageUrl: String? = null,
         actions: List<DitoNotificationAction> = emptyList(),
         customDataJson: String? = null,
         deepLink: String = "https://dito.com.br",
+        silent: Boolean = false,
     ) {
         NotificationDisplayHelper.showNotification(
             context = context,
@@ -314,6 +337,9 @@ class NotificationDisplayHelperTest {
             imageUrl = imageUrl,
             actions = actions,
             customDataJson = customDataJson,
+            logId = null,
+            notificationName = null,
+            silent = silent,
         )
     }
 

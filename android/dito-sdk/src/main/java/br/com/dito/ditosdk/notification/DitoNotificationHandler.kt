@@ -54,8 +54,13 @@ class DitoNotificationHandler(private val context: Context) {
         return canHandle
     }
 
+    /**
+     * [silent] exibe a notificação só na central, sem som, vibração nem heads-up. Serve ao app
+     * que não quer interromper quem está com ele aberto.
+     */
+    @JvmOverloads
     @RequiresApi(Build.VERSION_CODES.O)
-    fun handleNotification(remoteMessage: RemoteMessage) {
+    fun handleNotification(remoteMessage: RemoteMessage, silent: Boolean = false) {
         if (!canHandle(remoteMessage)) {
             Log.w(TAG, "Attempted to handle non-DITO notification")
             return
@@ -119,6 +124,7 @@ class DitoNotificationHandler(private val context: Context) {
             customDataJson = customDataJson,
             logId = logId,
             notificationName = notificationName,
+            silent = silent,
         )
 
         val record = DitoNotificationRecord(
