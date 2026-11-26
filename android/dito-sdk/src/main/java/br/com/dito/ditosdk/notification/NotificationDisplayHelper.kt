@@ -30,6 +30,8 @@ object NotificationDisplayHelper {
     private const val IMAGE_CONNECT_TIMEOUT_MS = 5_000
     private const val IMAGE_READ_TIMEOUT_MS = 10_000
 
+    private const val INTENT_URI_PREFIX = "dito-notification://"
+
     // Assinatura pública anterior, mantida para quem compilou contra o AAR antigo (sem NoSuchMethodError).
     fun showNotification(
         context: Context,
@@ -73,6 +75,7 @@ object NotificationDisplayHelper {
         val notificationIdInt = System.currentTimeMillis().toInt()
 
         val intent = Intent(context, NotificationOpenedActivity::class.java).apply {
+            data = Uri.parse("$INTENT_URI_PREFIX$notificationIdInt/body")
             putExtra(Dito.DITO_NOTIFICATION_ID, notificationId)
             putExtra(Dito.DITO_NOTIFICATION_REFERENCE, reference)
             putExtra(Dito.DITO_DEEP_LINK, deepLink)
@@ -207,6 +210,7 @@ object NotificationDisplayHelper {
 
         actions.forEachIndexed { index, notificationAction ->
             val actionIntent = Intent(context, NotificationOpenedActivity::class.java).apply {
+                data = Uri.parse("$INTENT_URI_PREFIX$systemNotificationId/action/$index")
                 putExtra(Dito.DITO_NOTIFICATION_ID, notificationId)
                 putExtra(Dito.DITO_NOTIFICATION_REFERENCE, reference)
                 putExtra(Dito.DITO_DEEP_LINK, notificationAction.link)

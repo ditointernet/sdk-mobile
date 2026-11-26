@@ -5,6 +5,7 @@ import android.app.NotificationManager
 import android.content.Context
 import android.os.Build
 import androidx.test.core.app.ApplicationProvider
+import br.com.dito.ditosdk.Dito
 import com.google.common.truth.Truth.assertThat
 import org.junit.Before
 import org.junit.Test
@@ -273,6 +274,22 @@ class NotificationDisplayHelperTest {
     }
 
     @Test
+    fun `showNotification keeps each notification content intent pointing to its own deep link`() {
+        // Arrange
+        showNotification(deepLink = "app://cliente/primeiro")
+        Thread.sleep(5)
+
+        // Act
+        showNotification(deepLink = "app://cliente/segundo")
+
+        // Assert
+        val deepLinks = shadowOf(notificationManager).allNotifications.map {
+            shadowOf(it.contentIntent).savedIntent.getStringExtra(Dito.DITO_DEEP_LINK)
+        }
+        assertThat(deepLinks).containsExactly("app://cliente/primeiro", "app://cliente/segundo")
+    }
+
+    @Test
     fun `downloadImage returns null for null and blank urls`() {
         assertThat(NotificationDisplayHelper.downloadImage(null)).isNull()
         assertThat(NotificationDisplayHelper.downloadImage("   ")).isNull()
@@ -282,6 +299,7 @@ class NotificationDisplayHelperTest {
         imageUrl: String? = null,
         actions: List<DitoNotificationAction> = emptyList(),
         customDataJson: String? = null,
+        deepLink: String = "https://dito.com.br",
     ) {
         NotificationDisplayHelper.showNotification(
             context = context,
@@ -289,7 +307,7 @@ class NotificationDisplayHelperTest {
             message = "Mensagem",
             notificationId = "notif123",
             reference = "ref123",
-            deepLink = "https://dito.com.br",
+            deepLink = deepLink,
             channel = "App notifications",
             channelDescription = "App application notifications",
             userId = "user123",
