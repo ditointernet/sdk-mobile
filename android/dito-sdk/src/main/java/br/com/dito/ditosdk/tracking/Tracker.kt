@@ -236,9 +236,12 @@ internal class Tracker(
         }
     }
 
+    // Token já confirmado para o usuário vai como ping: o register gera outro "assinou-mobile-push" no perfil.
     private suspend fun registerFor(userId: String, token: String) {
         val session = synchronized(idLock) { logouts }
-        send(userId, listOf(mapper.mapTokenRegister(token)), token)
+        val confirmed = anonymousState.confirmedUserId == userId && anonymousState.confirmedToken == token
+        val activity = if (confirmed) mapper.mapTokenPing(token) else mapper.mapTokenRegister(token)
+        send(userId, listOf(activity), token)
         // Um unregisterToken() ou logout() concorrente não pode ser desfeito pela confirmação.
         tokenState.withLock {
             synchronized(idLock) {

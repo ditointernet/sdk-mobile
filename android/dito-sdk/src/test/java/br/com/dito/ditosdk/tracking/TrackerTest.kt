@@ -135,6 +135,64 @@ class TrackerTest {
     }
 
     @Test
+    fun `registerToken of a token already confirmed for the user should go as ping`() = testScope.runTest {
+        val requests = anonymousDevice()
+        tracker.id = "user123"
+        tracker.registerToken("token123")
+        advanceUntilIdle()
+
+        tracker.registerToken("token123")
+
+        advanceUntilIdle()
+        assertThat(requests.map { it.activitiesList.single() }.map { it.hasTokenRegister() to it.hasTokenPing() })
+            .containsExactly(true to false, false to true).inOrder()
+        assertThat(requests.last().activitiesList.single().tokenPing.token).isEqualTo("token123")
+    }
+
+    @Test
+    fun `registerToken of a new token should still go as register`() = testScope.runTest {
+        val requests = anonymousDevice()
+        tracker.id = "user123"
+        tracker.registerToken("token123")
+        advanceUntilIdle()
+
+        tracker.registerToken("token456")
+
+        advanceUntilIdle()
+        assertThat(requests.last().activitiesList.single().tokenRegister.token).isEqualTo("token456")
+    }
+
+    @Test
+    fun `registerToken of the same token for another user should go as register`() = testScope.runTest {
+        val requests = anonymousDevice()
+        tracker.id = "user123"
+        tracker.registerToken("token123")
+        advanceUntilIdle()
+        tracker.id = "u2"
+
+        tracker.registerToken("token123")
+
+        advanceUntilIdle()
+        assertThat(requests.last().userId).isEqualTo("u2")
+        assertThat(requests.last().activitiesList.single().hasTokenRegister()).isTrue()
+    }
+
+    @Test
+    fun `registerToken that failed should go as register again`() = testScope.runTest {
+        val requests = anonymousDevice()
+        tracker.id = "user123"
+        coEvery { mockClient.activity(any()) } throws Exception("Network error")
+        tracker.registerToken("token123")
+        advanceUntilIdle()
+        coEvery { mockClient.activity(capture(requests)) } returns Api.Response.getDefaultInstance()
+
+        tracker.registerToken("token123")
+
+        advanceUntilIdle()
+        assertThat(requests.last().activitiesList.single().hasTokenRegister()).isTrue()
+    }
+
+    @Test
     fun `unregisterToken should call client`() = testScope.runTest {
         tracker.id = "user123"
 
