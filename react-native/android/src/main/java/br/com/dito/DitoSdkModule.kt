@@ -63,18 +63,6 @@ class DitoSdkModule(reactContext: ReactApplicationContext) :
         private var clickDataListenerInstalled: Boolean = false
 
         /**
-         * userInfo do clique que está sendo processado neste exato momento.
-         *
-         * [NotificationResult] não carrega `log_id`, `notification_name` nem `user_id`, e o
-         * evento em JavaScript expõe os três. Quando o clique entra por
-         * [handleNotificationClick] o mapa completo está em mãos, então ele fica aqui para o
-         * listener completar o evento. `Dito.notificationClick` invoca o listener de forma
-         * síncrona, então não há janela para o valor vazar para outro clique.
-         */
-        @Volatile
-        private var pendingClickUserInfo: Map<String, String>? = null
-
-        /**
          * Clique que chegou sem ninguém do lado do JavaScript para receber.
          *
          * Guardado como mapa comum, e não como `WritableMap`: um `WritableMap` só pode ser
@@ -167,7 +155,7 @@ class DitoSdkModule(reactContext: ReactApplicationContext) :
             val previous = Dito.notificationClickDataListener
             Dito.notificationClickDataListener = { result ->
                 previous?.invoke(result)
-                emitNotificationClickEvent(result, pendingClickUserInfo ?: emptyMap())
+                emitNotificationClickEvent(result)
             }
         }
 
@@ -243,12 +231,7 @@ class DitoSdkModule(reactContext: ReactApplicationContext) :
             //
             // A emissão para o JavaScript acontece no listener, que cobre este caminho e o do
             // toque em botão. Emitir aqui também duplicaria o evento.
-            pendingClickUserInfo = normalizedUserInfo
-            try {
-                Dito.notificationClick(normalizedUserInfo, null)
-            } finally {
-                pendingClickUserInfo = null
-            }
+            Dito.notificationClick(normalizedUserInfo, null)
             return true
         }
 
@@ -267,26 +250,20 @@ class DitoSdkModule(reactContext: ReactApplicationContext) :
         }
 
         /**
-         * Monta o evento a partir do [NotificationResult] e o entrega, ou o guarda.
+         * Builds the click event from the [NotificationResult] and delivers it, or keeps it for later.
          *
-         * [userInfo] é o mapa cru do clique quando ele veio de [handleNotificationClick], e
-         * serve só para completar os campos que o [NotificationResult] não carrega. Quando o
-         * clique nasce na notificação nativa esses três campos vêm vazios — o `PendingIntent`
-         * não transporta `log_id`/`notification_name`. Antes desta mudança o evento nem
-         * existia nesse caminho, então não há regressão.
+         * User, `log_id` and `notification_name` come from the [NotificationResult] itself, both for
+         * a tap on a notification drawn by the SDK and for a click forwarded by [handleNotificationClick].
          */
         @JvmStatic
-        private fun emitNotificationClickEvent(
-            result: NotificationResult,
-            userInfo: Map<String, String>,
-        ) {
+        private fun emitNotificationClickEvent(result: NotificationResult) {
             val payload = HashMap<String, Any?>()
             payload["deeplink"] = result.deepLink
             payload["notificationId"] = result.notificationId
             payload["reference"] = result.reference
-            payload["logId"] = userInfo["log_id"] ?: ""
-            payload["notificationName"] = userInfo["notification_name"] ?: ""
-            payload["userId"] = userInfo["user_id"] ?: ""
+            payload["logId"] = result.logId
+            payload["notificationName"] = result.notificationName
+            payload["userId"] = result.userId
             payload["actionId"] = result.actionId
             payload["actionLabel"] = result.actionLabel
             payload["customData"] = result.customData
