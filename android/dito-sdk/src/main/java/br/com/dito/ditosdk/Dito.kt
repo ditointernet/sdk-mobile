@@ -45,6 +45,9 @@ object Dito {
     // quando o app não conseguiu inicializar. Era um crash no toque da notificação.
     private var hibridMode: String = "OFF"
     private lateinit var tracker: Tracker
+    private lateinit var trackerRetry: TrackerRetry
+    private var trackerSignature: String? = null
+    private var trackerSettings: String? = null
     private lateinit var applicationContext: Context
 
     const val DITO_NOTIFICATION_ID = "br.com.dito.ditosdk.DITO_NOTIFICATION_ID"
@@ -174,11 +177,10 @@ object Dito {
         if (apiKey.isEmpty() || apiSecret.isEmpty()) {
             throw RuntimeException("É preciso configurar API_KEY e API_SECRET no AndroidManifest.")
         }
-        configureTracker(
-            context,
-            options,
-            MobileIngestClient.withLegacyAuth(apiKey, DitoSDKUtils.SHA1(apiSecret), context.packageName, options?.httpClientBuilder),
-        )
+        val hashedSecret = DitoSDKUtils.SHA1(apiSecret)
+        configureTracker(options, "legacy:$apiKey:$hashedSecret:${context.packageName}") {
+            MobileIngestClient.withLegacyAuth(apiKey, hashedSecret, context.packageName, options?.httpClientBuilder)
+        }
     }
 
     private fun configureTrackerXApiKey(context: Context, options: Options?, xApiKey: String, hibridMode: String) {
@@ -188,27 +190,39 @@ object Dito {
         this.apiKey = xApiKey
         this.apiSecret = ""
         this.hibridMode = hibridMode
-        configureTracker(
-            context,
-            options,
-            MobileIngestClient.withXApiKey(xApiKey, context.packageName, options?.httpClientBuilder),
-        )
+        configureTracker(options, "x-api-key:$xApiKey:${context.packageName}") {
+            MobileIngestClient.withXApiKey(xApiKey, context.packageName, options?.httpClientBuilder)
+        }
     }
 
-    private fun configureTracker(context: Context, options: Options?, client: MobileIngestClientInterface) {
+    private fun configureTracker(
+        options: Options?,
+        signature: String,
+        createClient: () -> MobileIngestClientInterface,
+    ) {
+        val debug = options?.debug == true
+        val retry = options?.retry ?: 5
+        val settings = "$retry:$debug"
+        val keepsRunningTracker = options == null || (options.httpClientBuilder == null && settings == trackerSettings)
+        if (::tracker.isInitialized && signature == trackerSignature && keepsRunningTracker) {
+            trackerRetry.uploadEvents()
+            return
+        }
+        trackerSignature = null
         if (::tracker.isInitialized) tracker.close()
-        val mapper = ActivityMapper(context)
-        val trackerOffline = TrackerOffline(context)
-        tracker = Tracker(trackerOffline, client, mapper, AnonymousState(context), debug = options?.debug == true)
+        val client = createClient()
+        val mapper = ActivityMapper(applicationContext)
+        val trackerOffline = TrackerOffline(applicationContext)
+        tracker = Tracker(trackerOffline, client, mapper, AnonymousState(applicationContext), debug = debug)
         // A passada adiada usa o mesmo critério de rede do gatilho. Atribuído antes do primeiro
         // uploadEvents, que é o que pode chegar a consultá-lo.
         lateinit var connectivityTrigger: ConnectivityRetryTrigger
-        val trackerRetry = TrackerRetry(
+        trackerRetry = TrackerRetry(
             tracker,
             trackerOffline,
             client,
             mapper,
-            options?.retry ?: 5,
+            retry,
             isOnline = { connectivityTrigger.isOnline() },
         )
         // applicationContext: o callback fica preso no ConnectivityManager até o close e não pode segurar uma Activity.
@@ -217,6 +231,8 @@ object Dito {
         tracker.setConnectivityTrigger(connectivityTrigger)
         trackerRetry.uploadEvents()
         connectivityTrigger.start()
+        trackerSignature = signature
+        trackerSettings = settings
     }
 
     /**

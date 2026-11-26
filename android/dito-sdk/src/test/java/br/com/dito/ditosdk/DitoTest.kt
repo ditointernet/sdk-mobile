@@ -4,6 +4,7 @@ import android.content.Context
 import android.content.pm.ApplicationInfo
 import android.content.pm.PackageManager
 import androidx.test.core.app.ApplicationProvider
+import br.com.dito.ditosdk.tracking.TrackerRetry
 import com.google.common.truth.Truth.assertThat
 import io.mockk.*
 import kotlinx.coroutines.delay
@@ -37,6 +38,8 @@ class DitoTest {
         setField("apiKey", "")
         setField("apiSecret", "")
         setField("hibridMode", "")
+        setField("trackerSignature", null)
+        setField("trackerSettings", null)
     }
 
     private fun setField(fieldName: String, value: Any?) {
@@ -139,6 +142,84 @@ class DitoTest {
 
         assertThat(Dito.options).isEqualTo(options)
         assertThat(Dito.notificationClickListener).isNotNull()
+    }
+
+    private fun currentTracker(): Any? {
+        val field = Dito::class.java.getDeclaredField("tracker")
+        field.isAccessible = true
+        return field.get(null)
+    }
+
+    @Test
+    fun `init with the same credentials keeps the running tracker`() {
+        Dito.init(manifestContext(apiKey = "key", apiSecret = "secret"), null)
+        val tracker = currentTracker()
+
+        Dito.init(manifestContext(apiKey = "key", apiSecret = "secret"), "key", "secret", null)
+        Dito.init(manifestContext(apiKey = "key", apiSecret = "secret"), null)
+
+        assertThat(currentTracker()).isSameInstanceAs(tracker)
+    }
+
+    @Test
+    fun `init with the same credentials resends the offline queue`() {
+        Dito.init(manifestContext(apiKey = "key", apiSecret = "secret"), null)
+        val trackerRetry = mockk<TrackerRetry>(relaxed = true)
+        setField("trackerRetry", trackerRetry)
+
+        Dito.init(manifestContext(apiKey = "key", apiSecret = "secret"), null)
+
+        verify(exactly = 1) { trackerRetry.uploadEvents() }
+    }
+
+    @Test
+    fun `init with other credentials replaces the tracker`() {
+        Dito.init(manifestContext(apiKey = "key", apiSecret = "secret"), null)
+        val tracker = currentTracker()
+
+        Dito.init(manifestContext(apiKey = "key", apiSecret = "secret"), "key", "other-secret", null)
+
+        assertThat(currentTracker()).isNotSameInstanceAs(tracker)
+    }
+
+    @Test
+    fun `init with new options replaces the tracker`() {
+        Dito.init(manifestContext(apiKey = "key", apiSecret = "secret"), null)
+        val tracker = currentTracker()
+
+        Dito.init(manifestContext(apiKey = "key", apiSecret = "secret"), Options(retry = 3))
+
+        assertThat(currentTracker()).isNotSameInstanceAs(tracker)
+    }
+
+    @Test
+    fun `init with options equal to the running ones keeps the tracker`() {
+        Dito.init(manifestContext(apiKey = "key", apiSecret = "secret"), null)
+        val tracker = currentTracker()
+
+        Dito.init(manifestContext(apiKey = "key", apiSecret = "secret"), "key", "secret", Options().apply { debug = false })
+
+        assertThat(currentTracker()).isSameInstanceAs(tracker)
+    }
+
+    @Test
+    fun `init with debug toggled replaces the tracker`() {
+        Dito.init(manifestContext(apiKey = "key", apiSecret = "secret"), "key", "secret", Options())
+        val tracker = currentTracker()
+
+        Dito.init(manifestContext(apiKey = "key", apiSecret = "secret"), "key", "secret", Options().apply { debug = true })
+
+        assertThat(currentTracker()).isNotSameInstanceAs(tracker)
+    }
+
+    @Test
+    fun `init with a custom http client replaces the tracker`() {
+        Dito.init(manifestContext(apiKey = "key", apiSecret = "secret"), "key", "secret", Options())
+        val tracker = currentTracker()
+
+        Dito.init(manifestContext(apiKey = "key", apiSecret = "secret"), "key", "secret", Options(httpClientBuilder = { }))
+
+        assertThat(currentTracker()).isNotSameInstanceAs(tracker)
     }
 
     private fun manifestContext(apiKey: String?, apiSecret: String?): Context {
