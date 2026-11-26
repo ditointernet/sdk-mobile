@@ -333,10 +333,10 @@ class DitoSdkModule(reactContext: ReactApplicationContext) :
     @ReactMethod
     fun initialize(apiKey: String, apiSecret: String, promise: Promise) {
         try {
-            if (apiKey.isEmpty() || apiSecret.isEmpty()) {
+            if (apiKey.isEmpty()) {
                 promise.reject(
                     "INVALID_CREDENTIALS",
-                    "apiKey and apiSecret are required and cannot be empty",
+                    "apiKey is required and cannot be empty",
                     null
                 )
                 return
