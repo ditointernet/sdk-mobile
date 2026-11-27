@@ -33,6 +33,7 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.shadows.ShadowLog
 import br.com.dito.ditosdk.utils.formatToISO
+import java.io.IOException
 import java.util.Date
 import java.util.concurrent.TimeUnit
 
@@ -443,6 +444,93 @@ class TrackerRetryTest {
 
         verify { trackerOffline.updateIdentify("user123", true) }
         assertThat(requests.none { r -> r.activitiesList.any { it.hasTokenRegister() } }).isTrue()
+    }
+
+    private class TokenSetup(
+        val tracker: Tracker,
+        val retry: TrackerRetry,
+        val offline: TrackerOffline,
+        val requests: MutableList<Api.Request>,
+    )
+
+    private fun tokenSetup(registerLatency: Long = 0, identifyLatency: Long = 0): TokenSetup {
+        Settings.Secure.putString(context.contentResolver, Settings.Secure.ANDROID_ID, "device-1")
+        val offline = TrackerOffline(context, useInMemoryDatabase = true, allowMainThreadQueries = true)
+        val requests = mutableListOf<Api.Request>()
+        coEvery { mockClient.activity(any()) } coAnswers {
+            val request = firstArg<Api.Request>()
+            if (request.activitiesList.any { it.hasTokenRegister() }) delay(registerLatency)
+            if (request.activitiesList.any { it.hasIdentify() }) delay(identifyLatency)
+            if (!online) throw IOException("offline")
+            requests += request
+            Api.Response.getDefaultInstance()
+        }
+        val mapper = ActivityMapper(context)
+        val tokenTracker = Tracker(offline, mockClient, mapper, AnonymousState(context), scope = testScope)
+        offline.identify(Identify("user123"), send = true)
+        tokenTracker.id = "user123"
+        val retry = TrackerRetry(
+            tokenTracker,
+            offline,
+            mockClient,
+            mapper,
+            5,
+            testScope,
+            isOnline = { online },
+            now = { testScope.testScheduler.currentTime },
+        )
+        return TokenSetup(tokenTracker, retry, offline, requests)
+    }
+
+    @Test
+    fun `token register that failed after identify should go out when the network returns`() = testScope.runTest {
+        val setup = tokenSetup()
+        online = false
+        setup.tracker.registerToken("token123")
+        advanceUntilIdle()
+
+        online = true
+        setup.retry.uploadEvents()
+        advanceUntilIdle()
+        setup.retry.uploadEvents()
+        advanceUntilIdle()
+
+        val sent = setup.requests.single()
+        assertThat(sent.userId).isEqualTo("user123")
+        assertThat(sent.activitiesList.single().tokenRegister.token).isEqualTo("token123")
+    }
+
+    @Test
+    fun `token should not go out before the identify of the user is accepted`() = testScope.runTest {
+        val setup = tokenSetup(identifyLatency = 100)
+        setup.offline.identify(Identify("user123"), send = false)
+        online = false
+        setup.tracker.registerToken("token123")
+        advanceUntilIdle()
+
+        online = true
+        setup.retry.uploadEvents()
+        advanceUntilIdle()
+
+        val activities = setup.requests.flatMap { it.activitiesList }
+        assertThat(activities.indexOfFirst { it.hasIdentify() }).isLessThan(activities.indexOfFirst { it.hasTokenRegister() })
+    }
+
+    @Test
+    fun `token register and its retry at the same time should send a single register`() = testScope.runTest {
+        val setup = tokenSetup(registerLatency = 100)
+        online = false
+        setup.tracker.registerToken("token123")
+        advanceUntilIdle()
+
+        online = true
+        setup.tracker.registerToken("token123")
+        setup.retry.uploadEvents()
+        advanceUntilIdle()
+
+        val activities = setup.requests.map { it.activitiesList.single() }
+        assertThat(activities.map { it.hasTokenRegister() to it.hasTokenPing() })
+            .containsExactly(true to false, false to true).inOrder()
     }
 
     @Test

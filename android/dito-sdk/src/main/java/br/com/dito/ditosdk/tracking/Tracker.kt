@@ -54,6 +54,8 @@ internal class Tracker(
     private val anonymousSend = Mutex()
     private val identifyDisk = Mutex()
     private val tokenState = Mutex()
+    // O registro do token e o reenvio dele no retry saem um de cada vez: o segundo já vê o token confirmado.
+    private val tokenNetwork = Mutex()
 
     /**
      * Carregamento do identify persistido, exposto como [Job] para que quem depende do `id` possa
@@ -237,7 +239,7 @@ internal class Tracker(
     }
 
     // Token já confirmado para o usuário vai como ping: o register gera outro "assinou-mobile-push" no perfil.
-    private suspend fun registerFor(userId: String, token: String) {
+    private suspend fun registerFor(userId: String, token: String) = tokenNetwork.withLock {
         val session = synchronized(idLock) { logouts }
         val confirmed = anonymousState.confirmedUserId == userId && anonymousState.confirmedToken == token
         val activity = if (confirmed) mapper.mapTokenPing(token) else mapper.mapTokenRegister(token)
