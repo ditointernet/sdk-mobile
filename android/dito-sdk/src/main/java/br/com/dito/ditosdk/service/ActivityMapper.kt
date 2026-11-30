@@ -75,7 +75,7 @@ internal class ActivityMapper(private val context: Context) {
         return mapIdentify(identify)
     }
 
-    /** @param queuedAt hora gravada na fila (reenvio); sem ela, a hora atual. */
+    /** @param queuedAt hora do evento (a do track ou a gravada na fila); sem ela, a hora atual. */
     fun mapTrack(
         event: Event,
         activityId: String = UUID.randomUUID().toString(),

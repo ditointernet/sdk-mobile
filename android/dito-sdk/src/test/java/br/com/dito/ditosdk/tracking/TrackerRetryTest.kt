@@ -746,8 +746,8 @@ class TrackerRetryTest {
     fun `event of A queued before logout should go out with A after B logs in`() = testScope.runTest {
         val requests = captureRequests("device-1")
         val queue = mutableListOf<EventOff>()
-        every { trackerOffline.event(any(), any(), any(), any()) } answers {
-            queue += EventOff(queue.size + 1, secondArg(), firstArg<Event>().action, null, null, "t", 0, thirdArg(), arg(3))
+        every { trackerOffline.event(any(), any(), any(), any(), any()) } answers {
+            queue += EventOff(queue.size + 1, secondArg(), firstArg<Event>().action, null, null, thirdArg(), 0, arg(3), arg(4))
         }
         every { trackerOffline.getAllEvents() } answers { queue.toList().takeIf { it.isNotEmpty() } }
         every { trackerOffline.delete(any(), "Event") } answers { queue.removeAll { it.id == firstArg<Int>() } }
@@ -1030,16 +1030,16 @@ class TrackerRetryTest {
         }
 
     @Test
-    fun `queued click of the user with a pending identify should carry that identify`() = testScope.runTest {
+    fun `queued click of the user with a pending identify should go out without it`() = testScope.runTest {
         val requests = captureRequests("device-1")
         pendingIdentify()
         every { trackerOffline.getAllNotificationRead() } returns listOf(
             NotificationReadOff(1, "c1", "n1", "user123", 0, timestamp = "2026-11-27T10:05:00.250-0300"),
         )
-        var calls = 0
-        // O reenvio do identify sozinho falha; o clique leva o identify pendente.
+        // O reenvio do identify sozinho falha; o clique sai mesmo assim, sem ele (como no iOS).
         coEvery { mockClient.activity(capture(requests)) } answers {
-            if (calls++ == 0) throw Exception("fail") else Api.Response.getDefaultInstance()
+            if (firstArg<Api.Request>().activitiesList.any { it.hasIdentify() }) throw Exception("fail")
+            Api.Response.getDefaultInstance()
         }
 
         trackerRetry.uploadEvents()
@@ -1047,13 +1047,12 @@ class TrackerRetryTest {
 
         val request = requests.single { r -> r.activitiesList.any { it.hasTrackPushClick() } }
         assertThat(request.userId).isEqualTo("user123")
-        assertThat(request.activitiesList.map { it.hasIdentify() }).containsExactly(true, false).inOrder()
-        val click = request.activitiesList.last()
+        val click = request.activitiesList.single()
         assertThat(click.id).isEqualTo("c1")
         assertThat(click.trackPushClick.notification.identifier).isEqualTo("user123")
         assertThat(java.time.Instant.ofEpochSecond(click.timestamp.seconds, click.timestamp.nanos.toLong()))
             .isEqualTo(java.time.Instant.parse("2026-11-27T13:05:00.250Z"))
-        verify { trackerOffline.updateIdentify("user123", true) }
+        verify(exactly = 0) { trackerOffline.updateIdentify(any(), any()) }
         verify { trackerOffline.delete(1, "NotificationRead") }
     }
 

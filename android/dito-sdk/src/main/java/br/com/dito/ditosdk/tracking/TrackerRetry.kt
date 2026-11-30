@@ -226,7 +226,7 @@ internal class TrackerRetry(
     /**
      * Fim da passada para os eventos segurados por [checkEvent]. Identify ainda pendente: gastam uma
      * tentativa, para um identify recusado sempre não prender a fila sem limite; `true` (falha). Se
-     * um recebimento ou clique do dono levou o identify, saem agora.
+     * um recebimento do dono levou o identify, saem agora.
      */
     private suspend fun settleHeld(rows: List<EventOff>, owner: String): Boolean {
         val pending = trackerOffline.getIdentify()?.let { it.id == owner && !it.send } == true
@@ -302,8 +302,8 @@ internal class TrackerRetry(
             )
         }
         return try {
-            // Como o recebimento, leva o identify pendente do dono; ao vivo o clique não manda identify.
-            tracker.send(userId, activities, null)
+            // Sem o identify pendente, como ao vivo e no iOS: o backend já conhece o user_id do push.
+            client.activity(mapper.buildRequest(userId, activities, null))
             notifications.forEach { trackerOffline.delete(it.id, "NotificationRead") }
             true
         } catch (e: Exception) {

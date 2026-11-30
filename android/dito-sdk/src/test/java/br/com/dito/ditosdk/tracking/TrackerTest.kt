@@ -11,12 +11,14 @@ import br.com.dito.ditosdk.IdentifyOff
 import br.com.dito.ditosdk.service.ActivityMapper
 import br.com.dito.ditosdk.service.DeviceIdUnavailableException
 import br.com.dito.ditosdk.service.MobileIngestClientInterface
+import br.com.dito.ditosdk.utils.parseISO
 import com.google.common.truth.Truth.assertThat
 import io.mockk.clearMocks
 import io.mockk.coEvery
 import io.mockk.coVerify
 import io.mockk.every
 import io.mockk.mockk
+import io.mockk.slot
 import io.mockk.spyk
 import io.mockk.verify
 import kotlinx.coroutines.CompletableDeferred
@@ -118,7 +120,7 @@ class TrackerTest {
         tracker.event(event)
 
         delay(500)
-        verify { trackerOffline.event(any(), any(), false, "user123") }
+        verify { trackerOffline.event(any(), any(), any(), false, "user123") }
     }
 
     @Test
@@ -164,7 +166,7 @@ class TrackerTest {
 
         advanceUntilIdle()
         assertThat(requests.single().userId).isEmpty()
-        verify(exactly = 0) { trackerOffline.event(any(), any(), any(), any()) }
+        verify(exactly = 0) { trackerOffline.event(any(), any(), any(), any(), any()) }
     }
 
     @Test
@@ -178,7 +180,7 @@ class TrackerTest {
         assertThat(request.userId).isEmpty()
         assertThat(request.device.deviceId).isEqualTo("device-1")
         assertThat(request.activitiesList.single { it.hasTrack() }.track.event).isEqualTo("purchase")
-        verify(exactly = 0) { trackerOffline.event(any(), any(), any(), any()) }
+        verify(exactly = 0) { trackerOffline.event(any(), any(), any(), any(), any()) }
     }
 
     @Test
@@ -412,7 +414,7 @@ class TrackerTest {
         tracker.event(Event("purchase"))
 
         advanceUntilIdle()
-        verify { trackerOffline.event(any(), any(), true) }
+        verify { trackerOffline.event(any(), any(), any(), true) }
     }
 
     @Test
@@ -487,7 +489,7 @@ class TrackerTest {
 
         advanceUntilIdle()
         coVerify(exactly = 0) { mockClient.activity(any()) }
-        verify { trackerOffline.event(any(), any(), true) }
+        verify { trackerOffline.event(any(), any(), any(), true) }
         assertThat(registerError).isInstanceOf(IllegalStateException::class.java)
         assertThat(unregisterError).isInstanceOf(IllegalStateException::class.java)
     }
@@ -588,7 +590,7 @@ class TrackerTest {
         tracker.notificationClick("notif123", "ref123", "user123")
 
         delay(500)
-        verify { trackerOffline.notificationRead(any(), any(), any(), any()) }
+        verify { trackerOffline.notificationRead(any(), any(), any(), any(), any()) }
     }
 
     @Test
@@ -600,7 +602,7 @@ class TrackerTest {
         tracker.notificationClick("notif123", "ref123", "user123", actionData)
 
         delay(500)
-        verify { trackerOffline.notificationRead(any(), "notif123", "user123", actionData) }
+        verify { trackerOffline.notificationRead(any(), "notif123", "user123", any(), actionData) }
     }
 
     @Test
@@ -613,7 +615,7 @@ class TrackerTest {
         advanceUntilIdle()
         // Antes disto a exceção era engolida por um catch vazio: a entrega perdida não deixava
         // fila nem log, e era indistinguível de uma entrega bem-sucedida.
-        verify { trackerOffline.event(any(), any(), any(), any()) }
+        verify { trackerOffline.event(any(), any(), any(), any(), any()) }
     }
 
     @Test
@@ -636,7 +638,7 @@ class TrackerTest {
             tracker.notificationReceived(notificationReadData(userId = sha1Hex("device-1")))
 
             advanceUntilIdle()
-            verify { trackerOffline.event(any(), any(), true, null) }
+            verify { trackerOffline.event(any(), any(), any(), true, null) }
         }
 
     @Test
@@ -648,7 +650,7 @@ class TrackerTest {
         advanceUntilIdle()
         coVerify(exactly = 0) { mockClient.activity(any()) }
         // Linha nova na fila (retry 0); sem device_id a passada nem a toca.
-        verify(exactly = 1) { trackerOffline.event(any(), any(), false, sha1Hex("")) }
+        verify(exactly = 1) { trackerOffline.event(any(), any(), any(), false, sha1Hex("")) }
     }
 
     @Test
@@ -660,7 +662,7 @@ class TrackerTest {
             tracker.notificationReceived(notificationReadData(userId = "user123"))
 
             advanceUntilIdle()
-            verify { trackerOffline.event(any(), any(), false, "user123") }
+            verify { trackerOffline.event(any(), any(), any(), false, "user123") }
         }
 
     @Test
@@ -673,7 +675,7 @@ class TrackerTest {
             tracker.notificationReceived(notificationReadData(userId = "user123"))
 
             advanceUntilIdle()
-            verify { trackerOffline.event(any(), any(), false, "user123") }
+            verify { trackerOffline.event(any(), any(), any(), false, "user123") }
         }
 
     @Test
@@ -685,7 +687,7 @@ class TrackerTest {
 
             advanceUntilIdle()
             coVerify(exactly = 0) { mockClient.activity(any()) }
-            verify { trackerOffline.event(any(), any(), false, "user123") }
+            verify { trackerOffline.event(any(), any(), any(), false, "user123") }
         }
 
     @Test
@@ -697,7 +699,7 @@ class TrackerTest {
         tracker.notificationReceived(notificationReadData())
 
         advanceUntilIdle()
-        verify { trackerOffline.event(any(), any(), false, "user123") }
+        verify { trackerOffline.event(any(), any(), any(), false, "user123") }
     }
 
     @Test
@@ -706,7 +708,7 @@ class TrackerTest {
 
         advanceUntilIdle()
         coVerify { mockClient.activity(any()) }
-        verify(exactly = 0) { trackerOffline.event(any(), any(), any(), any()) }
+        verify(exactly = 0) { trackerOffline.event(any(), any(), any(), any(), any()) }
     }
 
     @Test
@@ -736,7 +738,7 @@ class TrackerTest {
 
         advanceUntilIdle()
         coVerify(exactly = 0) { mockClient.activity(any()) }
-        verify(exactly = 0) { trackerOffline.event(any(), any(), any(), any()) }
+        verify(exactly = 0) { trackerOffline.event(any(), any(), any(), any(), any()) }
     }
 
     @Test
@@ -759,7 +761,7 @@ class TrackerTest {
         tracker.notificationClick("notif123", "ref123", "user123", logId = "log123", notificationName = "campanha")
 
         advanceUntilIdle()
-        verify { trackerOffline.notificationRead(any(), "notif123", "user123", emptyMap(), "log123", "campanha") }
+        verify { trackerOffline.notificationRead(any(), "notif123", "user123", any(), emptyMap(), "log123", "campanha") }
     }
 
     @Test
@@ -786,7 +788,7 @@ class TrackerTest {
 
         advanceUntilIdle()
         coVerify(exactly = 0) { mockClient.activity(any()) }
-        verify { trackerOffline.event(any(), any(), false, "user123") }
+        verify { trackerOffline.event(any(), any(), any(), false, "user123") }
         assertThat(status).isEqualTo(Tracker.OperationStatus.SAVED_LOCALLY)
     }
 
@@ -816,7 +818,7 @@ class TrackerTest {
 
         advanceUntilIdle()
         coVerify(exactly = 0) { mockClient.activity(any()) }
-        verify { trackerOffline.notificationRead(any(), "notif123", "user123", any()) }
+        verify { trackerOffline.notificationRead(any(), "notif123", "user123", any(), any()) }
     }
 
     @Test
@@ -829,7 +831,7 @@ class TrackerTest {
 
             advanceUntilIdle()
             coVerify(exactly = 0) { mockClient.activity(any()) }
-            verify { trackerOffline.event(any(), any(), false, "user123") }
+            verify { trackerOffline.event(any(), any(), any(), false, "user123") }
         }
 
     @Test
@@ -970,6 +972,82 @@ class TrackerTest {
 
         assertThat(requests.single().activitiesList.single().timestamp.seconds).isAtLeast(before)
     }
+
+    @Test
+    fun `failed track should queue the same time it sent, without changing the app event`() = testScope.runTest {
+        val requests = anonymousDevice()
+        coEvery { mockClient.activity(capture(requests)) } throws Exception("err")
+        tracker.id = "user123"
+        val event = Event("purchase")
+
+        tracker.event(event)
+        advanceUntilIdle()
+
+        val queuedAt = slot<String>()
+        verify { trackerOffline.event(event, any(), capture(queuedAt), false, "user123") }
+        assertThat(instantOf(requests.single().activitiesList.single().timestamp))
+            .isEqualTo(parseISO(queuedAt.captured)!!.toInstant())
+        assertThat(event.createdAt).isNull()
+    }
+
+    @Test
+    fun `failed track with the app createdAt should queue that time`() = testScope.runTest {
+        coEvery { mockClient.activity(any()) } throws Exception("err")
+        tracker.id = "user123"
+
+        tracker.event(Event("purchase").apply { createdAt = "2026-11-27T10:00:00.250-0300" })
+        advanceUntilIdle()
+
+        verify { trackerOffline.event(any(), any(), "2026-11-27T10:00:00.250-0300", false, "user123") }
+    }
+
+    @Test
+    fun `reused event should go out with the time of each track`() = testScope.runTest {
+        val requests = anonymousDevice()
+        tracker.id = "user123"
+        val event = Event("abriu-app")
+
+        tracker.event(event)
+        advanceUntilIdle()
+        Thread.sleep(5)
+        tracker.event(event)
+        advanceUntilIdle()
+
+        val (first, second) = requests.map { instantOf(it.activitiesList.single().timestamp) }
+        assertThat(second).isGreaterThan(first)
+        assertThat(event.createdAt).isNull()
+    }
+
+    @Test
+    fun `failed receipt should queue the arrival time it sent`() = testScope.runTest {
+        val requests = anonymousDevice()
+        coEvery { mockClient.activity(capture(requests)) } throws Exception("err")
+        tracker.id = "user123"
+
+        tracker.notificationReceived(notificationReadData())
+        advanceUntilIdle()
+
+        val queuedAt = slot<String>()
+        verify { trackerOffline.event(any(), any(), capture(queuedAt), false, "user123") }
+        val receipt = requests.single().activitiesList.single { it.hasTrackPushReceipt() }
+        assertThat(instantOf(receipt.timestamp)).isEqualTo(parseISO(queuedAt.captured)!!.toInstant())
+    }
+
+    @Test
+    fun `failed click should queue the click time it sent`() = testScope.runTest {
+        val requests = anonymousDevice()
+        coEvery { mockClient.activity(capture(requests)) } throws Exception("err")
+
+        tracker.notificationClick("notif123", "ref123", "user123")
+        advanceUntilIdle()
+
+        val clickedAt = slot<String>()
+        verify { trackerOffline.notificationRead(any(), "notif123", "user123", capture(clickedAt), any(), any(), any()) }
+        val click = requests.single().activitiesList.single()
+        assertThat(instantOf(click.timestamp)).isEqualTo(parseISO(clickedAt.captured)!!.toInstant())
+    }
+
+    private fun instantOf(t: com.google.protobuf.Timestamp) = java.time.Instant.ofEpochSecond(t.seconds, t.nanos.toLong())
 
     private fun setAndroidId(value: String) {
         Settings.Secure.putString(context.contentResolver, Settings.Secure.ANDROID_ID, value)

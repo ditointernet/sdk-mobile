@@ -16,10 +16,8 @@ import br.com.dito.ditosdk.offline.OFFLINE_MIGRATION_3_4
 import br.com.dito.ditosdk.offline.OFFLINE_MIGRATION_4_5
 import br.com.dito.ditosdk.offline.OFFLINE_MIGRATION_5_6
 import br.com.dito.ditosdk.offline.OFFLINE_MIGRATION_6_7
-import br.com.dito.ditosdk.utils.formatToISOMillis
 import com.google.gson.Gson
 import com.google.gson.reflect.TypeToken
-import java.util.Date
 
 internal class TrackerOffline(
     context: Context,
@@ -88,7 +86,8 @@ internal class TrackerOffline(
         }
     }
 
-    fun event(event: Event, activityId: String, anonymous: Boolean = false, userId: String? = null) {
+    /** @param timestamp hora real do evento, que o reenvio preserva. */
+    fun event(event: Event, activityId: String, timestamp: String, anonymous: Boolean = false, userId: String? = null) {
         try {
             val dataJson = event.data?.params?.takeIf { it.isNotEmpty() }?.let { gson.toJson(it) }
             database.eventDao().insert(
@@ -97,7 +96,7 @@ internal class TrackerOffline(
                     action = event.action,
                     revenue = event.revenue?.toFloat(),
                     dataJson = dataJson,
-                    timestamp = event.createdAt ?: "",
+                    timestamp = timestamp,
                     retry = 0,
                     anonymous = anonymous,
                     userId = userId,
@@ -200,6 +199,7 @@ internal class TrackerOffline(
         activityId: String,
         notificationId: String,
         identifier: String,
+        timestamp: String,
         data: Map<String, String> = emptyMap(),
         logId: String = "",
         notificationName: String = "",
@@ -214,7 +214,7 @@ internal class TrackerOffline(
                     dataJson = data.takeIf { it.isNotEmpty() }?.let { gson.toJson(it) },
                     logId = logId,
                     notificationName = notificationName,
-                    timestamp = Date().formatToISOMillis(),
+                    timestamp = timestamp,
                 ),
             )
         } catch (e: Exception) {

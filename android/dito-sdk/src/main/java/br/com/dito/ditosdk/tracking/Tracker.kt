@@ -8,6 +8,7 @@ import br.com.dito.ditosdk.Event
 import br.com.dito.ditosdk.Identify
 import br.com.dito.ditosdk.service.ActivityMapper
 import br.com.dito.ditosdk.service.MobileIngestClientInterface
+import br.com.dito.ditosdk.utils.formatToISOMillis
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -18,6 +19,7 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import mobileingest.v1.Api
 import java.security.MessageDigest
+import java.util.Date
 import java.util.UUID
 
 internal const val PUSH_RECEIVE_EVENT = "receive-android-notification"
@@ -122,25 +124,26 @@ internal class Tracker(
     }
 
     fun event(event: Event, callback: ((OperationStatus?, Throwable?) -> Unit)? = null) {
+        val at = event.createdAt ?: Date().formatToISOMillis()
         scope.launch {
             val activityId = UUID.randomUUID().toString()
             val userId = awaitId()
-            val activity = mapper.mapTrack(event, activityId, event.createdAt)
+            val activity = mapper.mapTrack(event, activityId, at)
             try {
                 send(userId, listOf(activity), null)
                 callback?.invoke(OperationStatus.SENT, null)
             } catch (e: Exception) {
-                handleEventError(e, event, activityId, userId)
+                handleEventError(e, event, activityId, at, userId)
                 callback?.invoke(OperationStatus.SAVED_LOCALLY, null)
             }
         }
     }
 
-    private fun handleEventError(exception: Exception, event: Event, activityId: String, userId: String?) {
+    private fun handleEventError(exception: Exception, event: Event, activityId: String, at: String, userId: String?) {
         if (exception is UninitializedPropertyAccessException) {
             Log.e("Tracker", "Antes de enviar um evento é preciso identificar o usuário.")
         }
-        trackerOffline.event(event, activityId, anonymous = userId == null, userId = userId)
+        trackerOffline.event(event, activityId, at, anonymous = userId == null, userId = userId)
     }
 
     /** @param identifyFirst sem identify pendente deste usuário, manda antes um identify só com o id. */
@@ -260,6 +263,7 @@ internal class Tracker(
 
     /** Usa o user_id do payload só neste request: o push não identifica o aparelho. */
     fun notificationReceived(data: Dito.NotificationReadData) {
+        val receivedAt = Date().formatToISOMillis()
         scope.launch {
             if (data.userId.isEmpty()) return@launch
             // O ingest descarta em silêncio um Receipt sem notification_id.
@@ -276,19 +280,25 @@ internal class Tracker(
                 }
             }
             val activityId = UUID.randomUUID().toString()
-            val receipt = mapper.mapPushReceipt(data.notificationId, data.logId, data.notificationName, data.userId, activityId)
+            val receipt = mapper.mapPushReceipt(
+                data.notificationId,
+                data.logId,
+                data.notificationName,
+                data.userId,
+                activityId,
+                receivedAt,
+            )
             try {
                 client.activity(mapper.buildRequest(data.userId, listOf(identifyActivity, receipt), null))
             } catch (e: Exception) {
                 // Sem isto, uma entrega perdida era indistinguível de uma entrega bem-sucedida: sem
-                // log, sem fila, sem rastro. `createdAt` do evento já está preenchido, então o
-                // reenvio preserva o instante real da entrega, não o do retry.
+                // log, sem fila, sem rastro. A linha leva a hora da entrega, não a do retry.
                 Log.e("Tracker", "Falha ao enviar a entrega da notificação ${data.notificationId}.", e)
                 // Push do aparelho anônimo volta pelo caminho anônimo (user_id vazio + identify anônimo).
                 if (data.userId.equals(anonymousUserId(), ignoreCase = true)) {
-                    trackerOffline.event(trackEvent, activityId, anonymous = true)
+                    trackerOffline.event(trackEvent, activityId, receivedAt, anonymous = true)
                 } else {
-                    trackerOffline.event(trackEvent, activityId, userId = data.userId)
+                    trackerOffline.event(trackEvent, activityId, receivedAt, userId = data.userId)
                 }
             }
         }
@@ -314,15 +324,17 @@ internal class Tracker(
         logId: String = "",
         notificationName: String = "",
     ) {
+        // Hora do clique, não a de depois do timeout do envio ao vivo.
+        val clickedAt = Date().formatToISOMillis()
         scope.launch {
             if (userId.isEmpty() || notificationId.isEmpty()) return@launch
             val activityId = UUID.randomUUID().toString()
-            val activity = mapper.mapNotificationClick(notificationId, userId, activityId, data, logId, notificationName)
+            val activity = mapper.mapNotificationClick(notificationId, userId, activityId, data, logId, notificationName, clickedAt)
             try {
                 client.activity(mapper.buildRequest(userId, listOf(activity), null))
             } catch (e: Exception) {
                 Log.e("Tracker", "Falha ao enviar o clique da notificação $notificationId; enfileirado para retry.", e)
-                trackerOffline.notificationRead(activityId, notificationId, userId, data, logId, notificationName)
+                trackerOffline.notificationRead(activityId, notificationId, userId, clickedAt, data, logId, notificationName)
             }
         }
     }
