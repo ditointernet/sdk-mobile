@@ -139,6 +139,32 @@ class TrackerRetryTest {
     }
 
     @Test
+    fun `checkIdentify during a live identify should resend the new identify, not the old pending one`() =
+        testScope.runTest {
+            val requests = captureRequests("device-1")
+            var stored = storedIdentify().copy(email = "antigo@x.com", send = false)
+            every { trackerOffline.getIdentify() } answers { stored }
+            every { trackerOffline.identify(any(), any()) } answers {
+                stored = storedIdentify().copy(id = firstArg<Identify>().id, email = firstArg<Identify>().email, send = secondArg())
+            }
+            every { trackerOffline.updateIdentify(any(), any()) } answers { stored = stored.copy(send = secondArg()) }
+            val mapper = ActivityMapper(context)
+            // Tracker num scheduler próprio: o identify fica parado entre `id = U` e a gravação no disco.
+            val slowTracker = Tracker(trackerOffline, mockClient, mapper, AnonymousState(context), scope = TestScope(trackerScheduler))
+            val retry = TrackerRetry(slowTracker, trackerOffline, mockClient, mapper, 5, testScope)
+
+            slowTracker.identify(Identify("user123").apply { email = "novo@x.com" }, null)
+            retry.uploadEvents()
+            advanceUntilIdle()
+            trackerScheduler.advanceUntilIdle()
+            advanceUntilIdle()
+
+            val emails = requests.flatMap { it.activitiesList }.filter { it.hasIdentify() }.map { it.identify.email }
+            assertThat(emails).contains("novo@x.com")
+            assertThat(emails).doesNotContain("antigo@x.com")
+        }
+
+    @Test
     fun `checkEvent should delete event when retry limit reached`() = testScope.runTest {
         val eventOff = EventOff(1, "a1", "x", null, null, "t", 5)
         every { trackerOffline.getAllEvents() } returns listOf(eventOff)
