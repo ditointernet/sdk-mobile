@@ -389,7 +389,9 @@ pod 'DitoSDK', '~> 3.6'
 > mínimo é `~> 3.6`.
 
 SPM: `https://github.com/ditointernet/sdk-mobile`, *Up to Next Major* a partir de
-`3.6.0`.
+`3.6.0`. A versão do SPM é a tag **sem prefixo** (`3.8.0`), criada no mesmo commit da
+`ios-v3.8.0`: o SPM ignora tags `ios-v*`. Se o `Package.resolved` do app mostrar
+`3.0.0` ou `3.0.1`, a regra está antiga — essas tags não têm rich push.
 
 ## 3-C · Pisos, se o plano previu
 
