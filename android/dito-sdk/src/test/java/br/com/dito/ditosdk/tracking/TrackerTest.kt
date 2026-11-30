@@ -114,6 +114,7 @@ class TrackerTest {
     @Test
     fun `event should save offline on API error`() = testScope.runTest {
         tracker.id = "user123"
+        AnonymousState(context).identifiedUserId = "user123"
         val event = Event("purchase")
         coEvery { mockClient.activity(any()) } throws Exception("err")
 
@@ -545,6 +546,33 @@ class TrackerTest {
     }
 
     @Test
+    fun `track queued with a never sent identify restored from disk should have no owner`() = testScope.runTest {
+        every { trackerOffline.getIdentify() } returns storedIdentify().copy(send = false)
+        coEvery { mockClient.activity(any()) } throws Exception("err")
+        val coldTracker = Tracker(trackerOffline, mockClient, ActivityMapper(context), AnonymousState(context), scope = testScope)
+
+        coldTracker.event(Event("purchase"))
+        advanceUntilIdle()
+
+        verify { trackerOffline.event(any(), any(), any(), false, null) }
+        assertThat(AnonymousState(context).identifiedUserId).isNull()
+    }
+
+    @Test
+    fun `track queued with a sent identify restored from disk should be owned by that user`() = testScope.runTest {
+        // Instalação vinda da 3.8.0: identify enviado no disco e nada ainda nas preferências.
+        every { trackerOffline.getIdentify() } returns storedIdentify()
+        coEvery { mockClient.activity(any()) } throws Exception("err")
+        val coldTracker = Tracker(trackerOffline, mockClient, ActivityMapper(context), AnonymousState(context), scope = testScope)
+
+        coldTracker.event(Event("purchase"))
+        advanceUntilIdle()
+
+        verify { trackerOffline.event(any(), any(), any(), false, "user123") }
+        assertThat(AnonymousState(context).identifiedUserId).isEqualTo("user123")
+    }
+
+    @Test
     fun `awaitId should not overwrite an identify set while loading`() = testScope.runTest {
         every { trackerOffline.getIdentify() } returns IdentifyOff(
             id = "stale-user",
@@ -782,6 +810,7 @@ class TrackerTest {
     fun `logged in track without android id should not call ingest and be queued with owner`() = testScope.runTest {
         setAndroidId("")
         tracker.id = "user123"
+        AnonymousState(context).identifiedUserId = "user123"
         var status: Tracker.OperationStatus? = null
 
         tracker.event(Event("purchase")) { s, _ -> status = s }
@@ -1065,6 +1094,7 @@ class TrackerTest {
         val requests = anonymousDevice()
         coEvery { mockClient.activity(capture(requests)) } throws Exception("err")
         tracker.id = "user123"
+        AnonymousState(context).identifiedUserId = "user123"
         val event = Event("purchase")
 
         tracker.event(event)
@@ -1081,6 +1111,7 @@ class TrackerTest {
     fun `failed track with the app createdAt should queue that time`() = testScope.runTest {
         coEvery { mockClient.activity(any()) } throws Exception("err")
         tracker.id = "user123"
+        AnonymousState(context).identifiedUserId = "user123"
 
         tracker.event(Event("purchase").apply { createdAt = "2026-11-27T10:00:00.250-0300" })
         advanceUntilIdle()

@@ -80,9 +80,16 @@ internal class Tracker(
     }
 
     private fun loadIdentify(): Job = scope.launch {
-        val stored = trackerOffline.getIdentify()?.id?.takeIf { it.isNotBlank() }
+        val stored = trackerOffline.getIdentify()?.takeIf { it.id.isNotBlank() } ?: return@launch
         // Um `identify()` ou `logout()` concorrente é mais novo que o disco: não sobrescreve.
-        synchronized(idLock) { if (id == null && !loggedOut) id = stored }
+        synchronized(idLock) {
+            if (id == null && !loggedOut) id = stored.id
+            // Identify já enviado no disco (inclusive de quem atualiza da 3.8.0): o backend conhece o usuário.
+            // Vale também com um identify() do mesmo usuário feito antes deste carregamento.
+            if (stored.send && !loggedOut && id == stored.id && anonymousState.identifiedUserId == null) {
+                anonymousState.identifiedUserId = stored.id
+            }
+        }
     }
 
     /**
@@ -108,6 +115,8 @@ internal class Tracker(
         }
         val (gen, persisted) = synchronized(idLock) {
             id = identify.id
+            // Outro usuário: as linhas da fila só voltam a ter dono quando o identify dele sair.
+            if (anonymousState.identifiedUserId != identify.id) anonymousState.identifiedUserId = null
             identifyPersisted = CompletableDeferred()
             ++generation to identifyPersisted
         }
@@ -116,6 +125,8 @@ internal class Tracker(
             // Gravado antes do request: um send() deste usuário durante o request leva este identify, e
             // não um antigo pendente no disco (que, chegando depois, sobrescreveria o perfil).
             try {
+                // O carregamento lê o disco antes: senão este send = false apagaria o identify já enviado.
+                identifyLoad.join()
                 persistIfCurrent(identify, gen, send = false)
             } finally {
                 persisted.complete(Unit)
@@ -125,6 +136,7 @@ internal class Tracker(
             val activity = mapper.mapIdentify(identify)
             try {
                 client.activity(mapper.buildRequest(identify.id, listOf(activity), null))
+                markIdentified(identify.id)
                 val current = persistIfCurrent(identify, gen, send = true)
                 callback?.invoke(OperationStatus.SENT, null)
                 if (current) registerLastToken(identify.id)
@@ -148,23 +160,26 @@ internal class Tracker(
         val at = event.createdAt ?: Date().formatToISOMillis()
         scope.launch {
             val activityId = UUID.randomUUID().toString()
-            val userId = awaitId()
+            identifyLoad.join()
+            // Dono da linha na fila só se o backend já conhece o usuário (como no iOS): um identify pendente
+            // trocado por outro ou apagado no logout deixaria um track sem identify. Sem dono, sai com o atual.
+            val (userId, owner) = synchronized(idLock) { id to id?.takeIf { it == anonymousState.identifiedUserId } }
             val activity = mapper.mapTrack(event, activityId, at)
             try {
                 send(userId, listOf(activity), null)
                 callback?.invoke(OperationStatus.SENT, null)
             } catch (e: Exception) {
-                handleEventError(e, event, activityId, at, userId)
+                handleEventError(e, event, activityId, at, userId, owner)
                 callback?.invoke(OperationStatus.SAVED_LOCALLY, null)
             }
         }
     }
 
-    private fun handleEventError(exception: Exception, event: Event, activityId: String, at: String, userId: String?) {
+    private fun handleEventError(exception: Exception, event: Event, activityId: String, at: String, userId: String?, owner: String?) {
         if (exception is UninitializedPropertyAccessException) {
             Log.e("Tracker", "Antes de enviar um evento é preciso identificar o usuário.")
         }
-        trackerOffline.event(event, activityId, at, anonymous = userId == null, userId = userId)
+        trackerOffline.event(event, activityId, at, anonymous = userId == null, userId = owner)
     }
 
     /** @param identifyFirst sem identify pendente deste usuário, manda antes um identify só com o id. */
@@ -196,7 +211,13 @@ internal class Tracker(
 
     /** Marca como enviado só se o disco ainda tem a linha que saiu: um identify gravado no meio continua pendente. */
     internal suspend fun markIdentifySent(sent: IdentifyOff) {
+        markIdentified(sent.id)
         identifyDisk.withLock { if (trackerOffline.getIdentify() == sent) trackerOffline.updateIdentify(sent.id, true) }
+    }
+
+    // Só se ainda é o usuário atual: um identify() de outro ou um logout() no meio do request vale mais.
+    private fun markIdentified(userId: String) = synchronized(idLock) {
+        if (id == userId) anonymousState.identifiedUserId = userId
     }
 
     // user_id "" vai com o device_id: é por ele que o backend resolve o usuário.
@@ -285,6 +306,7 @@ internal class Tracker(
             id = null
             // Como no iOS: o próximo login reenvia o token.
             anonymousState.setConfirmed(null, null)
+            anonymousState.identifiedUserId = null
         }
         scope.launch {
             // Um identify() do mesmo usuário feito depois deste logout já está no disco: não apagar.

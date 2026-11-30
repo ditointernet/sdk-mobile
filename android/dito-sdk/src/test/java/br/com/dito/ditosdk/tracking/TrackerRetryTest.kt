@@ -799,6 +799,7 @@ class TrackerRetryTest {
         every { trackerOffline.delete(any(), "Event") } answers { queue.removeAll { it.id == firstArg<Int>() } }
         coEvery { mockClient.activity(any()) } throws Exception("offline")
         tracker.id = "A"
+        AnonymousState(context).identifiedUserId = "A"
         tracker.event(Event("purchase"))
         advanceUntilIdle()
 
@@ -810,6 +811,161 @@ class TrackerRetryTest {
 
         assertThat(requests.single().userId).isEqualTo("A")
         assertThat(queue).isEmpty()
+    }
+
+    @Test
+    fun `track queued while the first identify of A was pending should go only with B, after the identify of B`() =
+        testScope.runTest {
+            val q = RealQueue()
+            online = false
+            q.tracker.identify(Identify("A"), null)
+            advanceUntilIdle()
+            q.tracker.event(Event("purchase"))
+            advanceUntilIdle()
+            q.tracker.identify(Identify("B"), null)
+            advanceUntilIdle()
+
+            online = true
+            q.retry.uploadEventsOnReconnect()
+            advanceUntilIdle()
+
+            assertThat(q.requests.map { it.userId }).containsExactly("B", "B").inOrder()
+            assertThat(q.requests[0].activitiesList.single().hasIdentify()).isTrue()
+            assertThat(q.requests[1].activitiesList.single().track.event).isEqualTo("purchase")
+            assertThat(q.db.getAllEvents()).isNull()
+        }
+
+    @Test
+    fun `track queued while the first identify of A was pending should not go with A after logout`() =
+        testScope.runTest {
+            val q = RealQueue()
+            online = false
+            q.tracker.identify(Identify("A"), null)
+            advanceUntilIdle()
+            q.tracker.event(Event("purchase"))
+            advanceUntilIdle()
+            q.tracker.logout()
+            advanceUntilIdle()
+
+            online = true
+            q.retry.uploadEventsOnReconnect()
+            advanceUntilIdle()
+
+            // Sem usuário a linha antiga fica na fila, como antes da coluna de dono.
+            assertThat(q.requests).isEmpty()
+            assertThat(q.db.getAllEvents()!!.single().userId).isNull()
+
+            q.tracker.identify(Identify("B"), null)
+            advanceUntilIdle()
+
+            assertThat(q.requests.map { it.userId }.distinct()).containsExactly("B")
+            assertThat(q.requests.any { r -> r.activitiesList.any { it.hasTrack() } }).isTrue()
+            assertThat(q.db.getAllEvents()).isNull()
+        }
+
+    @Test
+    fun `track of A already identified should keep A as owner after a failed repeated identify, logout and B`() =
+        testScope.runTest {
+            val q = RealQueue()
+            q.tracker.identify(Identify("A"), null)
+            advanceUntilIdle()
+            online = false
+            q.tracker.identify(Identify("A"), null)
+            advanceUntilIdle()
+            q.tracker.event(Event("purchase"))
+            advanceUntilIdle()
+            q.tracker.logout()
+            q.tracker.identify(Identify("B"), null)
+            advanceUntilIdle()
+            q.requests.clear()
+
+            online = true
+            q.retry.uploadEventsOnReconnect()
+            advanceUntilIdle()
+
+            assertThat(q.requests.single { r -> r.activitiesList.any { it.hasTrack() } }.userId).isEqualTo("A")
+            assertThat(q.requests.single { r -> r.activitiesList.any { it.hasIdentify() } }.userId).isEqualTo("B")
+            assertThat(q.db.getAllEvents()).isNull()
+        }
+
+    @Test
+    fun `track of A confirmed should keep A as owner after restart with a pending repeated identify`() =
+        testScope.runTest {
+            val q = RealQueue()
+            q.tracker.identify(Identify("A"), null)
+            advanceUntilIdle()
+            online = false
+            q.tracker.identify(Identify("A"), null)
+            advanceUntilIdle()
+            assertThat(q.db.getIdentify()!!.send).isFalse()
+
+            // Novo processo: mesmo banco e mesmas preferências.
+            val restarted = RealQueue(q.db)
+            restarted.tracker.event(Event("purchase"))
+            advanceUntilIdle()
+
+            assertThat(q.db.getAllEvents()!!.single().userId).isEqualTo("A")
+        }
+
+    @Test
+    fun `live track carrying the pending identify should confirm the user`() = testScope.runTest {
+        val q = RealQueue()
+        online = false
+        q.tracker.identify(Identify("A"), null)
+        advanceUntilIdle()
+        assertThat(AnonymousState(context).identifiedUserId).isNull()
+
+        online = true
+        q.tracker.event(Event("purchase"))
+        advanceUntilIdle()
+
+        assertThat(q.requests.single().activitiesList.map { it.hasIdentify() }).containsExactly(true, false).inOrder()
+        assertThat(AnonymousState(context).identifiedUserId).isEqualTo("A")
+    }
+
+    @Test
+    fun `sent identify on disk should seed the owner even with identify of the same user before the load`() =
+        testScope.runTest {
+            // Instalação vinda da 3.8.0 com Dito.init seguido de identify(A) na hora.
+            val db = TrackerOffline(context, useInMemoryDatabase = true, allowMainThreadQueries = true)
+            db.identify(Identify("A"), send = true)
+            val q = RealQueue(db)
+            online = false
+            q.tracker.identify(Identify("A"), null)
+            q.tracker.event(Event("purchase"))
+            advanceUntilIdle()
+
+            assertThat(db.getAllEvents()!!.single().userId).isEqualTo("A")
+        }
+
+    /** Tracker e retry sobre o banco real (em memória); o ingest falha enquanto [online] é falso. */
+    private inner class RealQueue(
+        val db: TrackerOffline = TrackerOffline(context, useInMemoryDatabase = true, allowMainThreadQueries = true),
+    ) {
+        val tracker: Tracker
+        val retry: TrackerRetry
+        val requests = mutableListOf<Api.Request>()
+
+        init {
+            val mapper = ActivityMapper(context)
+            tracker = Tracker(db, mockClient, mapper, AnonymousState(context), scope = testScope)
+            retry = TrackerRetry(
+                tracker,
+                db,
+                mockClient,
+                mapper,
+                5,
+                testScope,
+                isOnline = { online },
+                now = { testScope.testScheduler.currentTime },
+            )
+            tracker.setTrackerRetry(retry)
+            coEvery { mockClient.activity(any()) } coAnswers {
+                if (!online) throw Exception("offline")
+                requests += firstArg<Api.Request>()
+                Api.Response.getDefaultInstance()
+            }
+        }
     }
 
     @Test
