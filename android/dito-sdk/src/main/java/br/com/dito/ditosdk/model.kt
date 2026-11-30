@@ -3,7 +3,6 @@ package br.com.dito.ditosdk
 import android.content.Intent
 import androidx.annotation.IdRes
 import br.com.dito.ditosdk.utils.formatToISO
-import br.com.dito.ditosdk.utils.formatToISOMillis
 import java.util.Date
 import okhttp3.OkHttpClient
 
@@ -40,8 +39,8 @@ data class Identify(val id: String) {
 }
 
 data class Event(val action: String, val revenue: Double? = null) {
-    // Com milissegundos: é a hora gravada na fila, e eventos do mesmo segundo mantêm a ordem no reenvio.
-    var createdAt: String? = Date().formatToISOMillis()
+    // Como no iOS: null é preenchido com a hora do track(), sem alterar este objeto (o app pode reusá-lo).
+    var createdAt: String? = null
     var data: CustomData? = null
 }
 
@@ -54,6 +53,7 @@ internal data class EventOff(
     val timestamp: String,
     val retry: Int,
     val anonymous: Boolean = false,
+    val userId: String? = null,
 )
 
 internal data class IdentifyOff(
@@ -75,6 +75,9 @@ internal data class NotificationReadOff(
     val retry: Int,
     /** `action_id` / `action_label` do clique, quando foi num botão. */
     val data: Map<String, String> = emptyMap(),
+    val logId: String = "",
+    val notificationName: String = "",
+    val timestamp: String? = null,
 )
 
 data class NotificationResult(

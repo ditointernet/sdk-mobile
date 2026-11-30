@@ -49,18 +49,8 @@ class EventTest {
     }
 
     @Test
-    fun `Event should have createdAt set automatically`() {
-        val event = Event("purchase")
-
-        assertThat(event.createdAt).isNotNull()
-        assertThat(event.createdAt).isNotEmpty()
-    }
-
-    @Test
-    fun `Event createdAt should carry milliseconds, so events of the same second keep their order`() {
-        val event = Event("purchase")
-
-        assertThat(event.createdAt).matches("\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}\\.\\d{3}[+-]\\d{4}")
+    fun `Event createdAt should be null by default, filled with the track time by the SDK`() {
+        assertThat(Event("purchase").createdAt).isNull()
     }
 
     @Test

@@ -55,3 +55,9 @@ Para remover, declare no manifesto do app:
 ```
 
 A SDK continua funcionando; o reenvio volta a acontecer só na abertura do app e no `identify`.
+
+## `Event.createdAt` passa a ser `null` por padrão
+
+Antes, `createdAt` era preenchido na criação do `Event`, e um `Event` reusado em vários `Dito.track(...)` saía sempre com a hora da criação. Agora, como no iOS, ele fica `null` e a SDK usa a hora de cada `track`, sem alterar o objeto. Um `createdAt` preenchido pelo app continua sendo respeitado.
+
+Quem lia `event.createdAt` logo após criar o `Event` passa a ver `null`.
