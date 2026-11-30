@@ -61,7 +61,7 @@ struct ActivityMapper {
         activity.id = UUID().uuidString
         activity.type = .activityTrack
         activity.track = track
-        activity.timestamp = nowTimestamp()
+        activity.timestamp = eventTimestamp(event.createdAt)
         return activity
     }
 
@@ -92,16 +92,66 @@ struct ActivityMapper {
         buildPushClickActivity(
             notificationId: req.data.notification,
             identifier: req.data.identifier,
-            data: req.data.clickCustomData
+            data: req.data.clickCustomData,
+            logId: req.data.logId,
+            notificationName: req.data.notificationName
         )
     }
 
     func mapNotificationClick(
         notificationId: String,
         identifier: String,
-        data: [String: String] = [:]
+        data: [String: String] = [:],
+        logId: String = "",
+        notificationName: String = ""
     ) -> Mobileingest_V1_Activity {
-        buildPushClickActivity(notificationId: notificationId, identifier: identifier, data: data)
+        buildPushClickActivity(
+            notificationId: notificationId,
+            identifier: identifier,
+            data: data,
+            logId: logId,
+            notificationName: notificationName
+        )
+    }
+
+    /// `receivedAt` is the ISO arrival time; nil falls back to send time.
+    func mapPushReceipt(
+        notificationId: String,
+        logId: String,
+        notificationName: String,
+        identifier: String,
+        token: String,
+        receivedAt: String?
+    ) -> Mobileingest_V1_Activity {
+        var receipt = Mobileingest_V1_Activity.TrackPushReceiptActivity()
+        receipt.notification = notificationInfo(
+            notificationId: notificationId,
+            logId: logId,
+            notificationName: notificationName,
+            identifier: identifier
+        )
+        receipt.data = customDataFromStrings(["token": token])
+        var activity = Mobileingest_V1_Activity()
+        activity.id = UUID().uuidString
+        activity.type = .activityTrack
+        activity.trackPushReceipt = receipt
+        activity.timestamp = eventTimestamp(receivedAt)
+        return activity
+    }
+
+    private func notificationInfo(
+        notificationId: String,
+        logId: String,
+        notificationName: String,
+        identifier: String
+    ) -> Mobileingest_V1_NotificationInfo {
+        var info = Mobileingest_V1_NotificationInfo()
+        info.notificationID = notificationId
+        info.dispatchID = logId
+        info.name = notificationName
+        info.identifier = identifier
+        info.channel = "mobile"
+        return info
     }
 
     /// Builds the `click-notification` activity.
@@ -112,13 +162,17 @@ struct ActivityMapper {
     private func buildPushClickActivity(
         notificationId: String,
         identifier: String,
-        data: [String: String] = [:]
+        data: [String: String],
+        logId: String,
+        notificationName: String
     ) -> Mobileingest_V1_Activity {
-        var notifInfo = Mobileingest_V1_NotificationInfo()
-        notifInfo.notificationID = notificationId
-        notifInfo.identifier = identifier
         var click = Mobileingest_V1_Activity.TrackPushClickActivity()
-        click.notification = notifInfo
+        click.notification = notificationInfo(
+            notificationId: notificationId,
+            logId: logId,
+            notificationName: notificationName,
+            identifier: identifier
+        )
         click.data = customDataFromStrings(data)
         var activity = Mobileingest_V1_Activity()
         activity.id = UUID().uuidString
@@ -179,6 +233,19 @@ struct ActivityMapper {
     private func nowTimestamp() -> Google_Protobuf_Timestamp {
         let now = Date()
         return Google_Protobuf_Timestamp(date: now)
+    }
+
+    private static let createdAtFormatter: DateFormatter = {
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.dateFormat = "yyyy-MM-dd'T'HH:mm:ssZ"
+        return formatter
+    }()
+
+    private func eventTimestamp(_ createdAt: String?) -> Google_Protobuf_Timestamp {
+        // Older queued rows carry only "yyyy-MM-dd": must fall back to now, not midnight.
+        guard let createdAt, let date = Self.createdAtFormatter.date(from: createdAt) else { return nowTimestamp() }
+        return Google_Protobuf_Timestamp(date: date)
     }
 
     private func customDataFromJson(_ json: String) -> [String: Mobileingest_V1_CustomData] {

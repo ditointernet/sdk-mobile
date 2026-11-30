@@ -66,6 +66,7 @@ class DitoIdentify {
 
             completion?(.success(.sent))
             DitoNotification(client: client).registerLastToken()
+            DitoRetry.endFailureBackoff()
             retry.loadOffline()
         } catch {
             // The same user, already confirmed, stays identified until the retry re-sends this identify. Only a
