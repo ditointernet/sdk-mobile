@@ -63,6 +63,9 @@ internal object DitoNotificationHandler {
             actionId = userInfo[ACTION_ID_KEY].orEmpty(),
             actionLabel = userInfo[ACTION_LABEL_KEY].orEmpty(),
             customData = DitoRichPushParser.parseCustomData(userInfo["custom_data"]),
+            userId = userId,
+            logId = userInfo["log_id"].orEmpty(),
+            notificationName = userInfo["notification_name"].orEmpty(),
         )
     }
 }

@@ -90,4 +90,10 @@ data class NotificationResult(
     val actionLabel: String = "",
     /** Custom data da campanha já decodificada; vazia quando a campanha não tem custom data. */
     val customData: Map<String, String> = emptyMap(),
+    /** Push `user_id`, the user the campaign was sent to; empty when the push has none. */
+    val userId: String = "",
+    /** Dispatch `log_id`; empty when the push has none. */
+    val logId: String = "",
+    /** Campaign `notification_name`; empty when the push has none. */
+    val notificationName: String = "",
 )
