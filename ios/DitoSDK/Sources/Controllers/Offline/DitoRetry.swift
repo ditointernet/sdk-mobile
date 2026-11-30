@@ -13,8 +13,8 @@ class DitoRetry {
     private static let passLock = NSLock()
     private static var passRunning = false
     private static var nextPassRetry: DitoRetry?
-    private static var nextPassIgnoresBackoff = false
-    // Uptime, not wall clock: a clock set back would stretch the backoff.
+    private static var nextPassIgnoresFailuresSince: TimeInterval?
+    // Monotonic, not wall clock: a clock set back would stretch the backoff. Keeps counting while the device sleeps.
     private static var lastFailureAt: TimeInterval?
     private static var passFailures = 0
     private static var scheduledPass: DispatchWorkItem?
@@ -22,14 +22,18 @@ class DitoRetry {
     private static var passEpoch = 0
     static let failureBackoff: TimeInterval = 60
     #if DEBUG
-    static var now: () -> TimeInterval = { ProcessInfo.processInfo.systemUptime }
+    static var now: () -> TimeInterval = DitoRetry.monotonicNow
     static var schedulePass: (TimeInterval, DispatchWorkItem) -> Void = DitoRetry.defaultSchedulePass
     static var isOnline: () -> Bool = { Dito.isOnline }
     #else
     private static let isOnline: () -> Bool = { Dito.isOnline }
-    private static let now: () -> TimeInterval = { ProcessInfo.processInfo.systemUptime }
+    static let now: () -> TimeInterval = DitoRetry.monotonicNow
     private static let schedulePass: (TimeInterval, DispatchWorkItem) -> Void = DitoRetry.defaultSchedulePass
     #endif
+
+    private static func monotonicNow() -> TimeInterval {
+        TimeInterval(clock_gettime_nsec_np(CLOCK_MONOTONIC)) / 1e9
+    }
 
     private static func defaultSchedulePass(_ delay: TimeInterval, _ work: DispatchWorkItem) {
         DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: work)
@@ -55,8 +59,11 @@ class DitoRetry {
 
     // One pass at a time across instances so no row goes twice; a call mid-pass queues one more pass.
     // `ignoringBackoff`: a network change, so an earlier failure says nothing about this pass.
-    func loadOffline(ignoringBackoff: Bool = false) {
-        guard let epoch = DitoRetry.startOrQueuePass(self, ignoringBackoff: ignoringBackoff) else { return }
+    // `ignoringFailuresSince`: a pass some seconds after a network change at that time; a failure since then means
+    // the network wasn't working yet, so it doesn't hold this pass back.
+    func loadOffline(ignoringBackoff: Bool = false, ignoringFailuresSince: TimeInterval? = nil) {
+        let since = ignoringBackoff ? -TimeInterval.infinity : ignoringFailuresSince
+        guard let epoch = DitoRetry.startOrQueuePass(self, ignoringFailuresSince: since) else { return }
         Task {
             var next: DitoRetry? = self
             while let retry = next {
@@ -69,15 +76,17 @@ class DitoRetry {
     // After a failed send, passes wait out the backoff (each failed pass spends a retry of every row);
     // a skipped pass is run once when the backoff ends.
     // A call mid-pass is queued even in the backoff: the end of the pass decides whether it waits.
-    private static func startOrQueuePass(_ retry: DitoRetry, ignoringBackoff: Bool) -> Int? {
+    private static func startOrQueuePass(_ retry: DitoRetry, ignoringFailuresSince since: TimeInterval?) -> Int? {
         passLock.lock()
         defer { passLock.unlock() }
         if passRunning {
             nextPassRetry = retry
-            nextPassIgnoresBackoff = nextPassIgnoresBackoff || ignoringBackoff
+            if let since {
+                nextPassIgnoresFailuresSince = min(nextPassIgnoresFailuresSince ?? since, since)
+            }
             return nil
         }
-        if !ignoringBackoff, inFailureBackoff() {
+        if backoffHolds(ignoringFailuresSince: since) {
             DitoLogger.warning("⚠️ [RETRY] Passada adiada: houve falha de envio há menos de \(Int(failureBackoff))s")
             schedulePassAfterBackoff(retry)
             return nil
@@ -96,12 +105,12 @@ class DitoRetry {
             clearScheduledPass()
         }
         var next = nextPassRetry
-        if let queued = next, !nextPassIgnoresBackoff, inFailureBackoff() {
+        if let queued = next, backoffHolds(ignoringFailuresSince: nextPassIgnoresFailuresSince) {
             schedulePassAfterBackoff(queued)
             next = nil
         }
         nextPassRetry = nil
-        nextPassIgnoresBackoff = false
+        nextPassIgnoresFailuresSince = nil
         passRunning = next != nil
         passFailures = 0
         return next
@@ -155,6 +164,12 @@ class DitoRetry {
         return now() - failedAt < failureBackoff
     }
 
+    /// Call with `passLock` held.
+    private static func backoffHolds(ignoringFailuresSince since: TimeInterval?) -> Bool {
+        guard inFailureBackoff(), let failedAt = lastFailureAt else { return false }
+        return since.map { failedAt < $0 } ?? true
+    }
+
     private static func recordFailure() {
         passLock.lock()
         defer { passLock.unlock() }
@@ -169,11 +184,11 @@ class DitoRetry {
         passEpoch += 1
         passRunning = false
         nextPassRetry = nil
-        nextPassIgnoresBackoff = false
+        nextPassIgnoresFailuresSince = nil
         lastFailureAt = nil
         passFailures = 0
         clearScheduledPass()
-        now = { ProcessInfo.processInfo.systemUptime }
+        now = monotonicNow
         schedulePass = defaultSchedulePass
         isOnline = { Dito.isOnline }
     }

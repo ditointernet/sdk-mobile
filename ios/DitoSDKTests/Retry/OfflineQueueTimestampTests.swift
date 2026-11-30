@@ -379,8 +379,28 @@ final class OfflineQueueTimestampTests: XCTestCase {
         }
     }
 
-    func testFailureBackoff_usesUptimeClock() {
-        XCTAssertEqual(DitoRetry.now(), ProcessInfo.processInfo.systemUptime, accuracy: 1)
+    func testFailureBackoff_usesMonotonicClock() {
+        XCTAssertEqual(DitoRetry.now(), TimeInterval(clock_gettime_nsec_np(CLOCK_MONOTONIC)) / 1e9, accuracy: 1)
+    }
+
+    func testPassAfterReconnect_failureBeforeReconnect_waitsBackoff() async throws {
+        let scheduled = captureScheduledPasses()
+        DitoRetry.now = { 6_000_000 }
+        savePostIdentify(userId: "uid-queue-ts-failure-before-reconnect")
+        saveTrack(DitoEvent(action: "failure_before_reconnect_evt"))
+        await waitUntil { self.queueCount() == 1 }
+        let failing = MockMobileIngestClient()
+        failing.shouldSucceed = false
+        DitoRetry(client: failing).loadOffline()
+        await waitUntil { self.firstRowRetry() == 2 }
+        try await Task.sleep(nanoseconds: 200_000_000)
+
+        let mock = MockMobileIngestClient()
+        DitoRetry(client: mock).loadOffline(ignoringFailuresSince: 6_000_000 + 1)
+        try await Task.sleep(nanoseconds: 300_000_000)
+
+        XCTAssertEqual(mock.activityCallCount, 0)
+        XCTAssertEqual(scheduled.all.count, 1, "fica para o fim da janela")
     }
 
     func testPostponedPass_readsConnectionOnMainQueue() async throws {
@@ -693,7 +713,7 @@ final class OfflineQueueTimestampTests: XCTestCase {
 
     // MARK: - Reachability
 
-    func testReconnect_firstPassFails_delayedPassWaitsBackoffThenFlushesQueue() async throws {
+    func testReconnect_firstPassFails_delayedPassFlushesQueueWithoutWaitingBackoff() async throws {
         Dito.reconnectRetryDelay = 0
         let scheduled = captureScheduledPasses()
         DitoRetry.now = { 5_000_000 }
@@ -711,14 +731,35 @@ final class OfflineQueueTimestampTests: XCTestCase {
             Dito.shared.reachabilityChanged(Notification(name: .reachabilityChanged))
         }
 
-        await waitUntil { scheduled.all.count == 1 }
-        XCTAssertEqual(client.recorder.activityCallCount, 1, "a passada de +5s respeita a janela")
-        XCTAssertEqual(firstRowRetry(), 2)
-
-        DitoRetry.now = { 5_000_000 + DitoRetry.failureBackoff + 1 }
-        try XCTUnwrap(scheduled.all.first).work.perform()
         await waitUntil { self.queueCount() == 0 }
         XCTAssertEqual(sentEvents(client.recorder.allActivityRequests), ["reconnect_evt", "reconnect_evt"])
+        XCTAssertTrue(scheduled.all.isEmpty, "a passada de +5s não espera a janela")
+    }
+
+    func testReconnect_backendDown_triesTwicePerNetworkChange() async throws {
+        Dito.reconnectRetryDelay = 0
+        let scheduled = captureScheduledPasses()
+        DitoRetry.now = { 8_000_000 }
+        DitoRetry.isOnline = { true }
+        let client = MockMobileIngestClient()
+        client.shouldSucceed = false
+        Dito.testIdentifyTrackIngestClient = client
+        Dito.invalidateRetryCacheForTests()
+
+        savePostIdentify(userId: "uid-queue-ts-reconnect-down")
+        saveTrack(DitoEvent(action: "reconnect_down_evt"))
+        await waitUntil { self.queueCount() == 1 }
+
+        await MainActor.run {
+            Dito.setReachabilityConnectionOverrideForTests(.wifi)
+            Dito.shared.reachabilityChanged(Notification(name: .reachabilityChanged))
+        }
+
+        await waitUntil { client.activityCallCount == 2 }
+        try await Task.sleep(nanoseconds: 500_000_000)
+        XCTAssertEqual(client.activityCallCount, 2)
+        XCTAssertEqual(firstRowRetry(), 3)
+        XCTAssertTrue(scheduled.all.isEmpty)
     }
 }
 
