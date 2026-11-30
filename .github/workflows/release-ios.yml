@@ -74,6 +74,48 @@ jobs:
         with:
           node-version: '22'
 
+      # SwiftPM only resolves semver tags (X.Y.Z or vX.Y.Z), so it never sees
+      # ios-vX.Y.Z. Mirror it as a bare X.Y.Z tag on the same commit. Runs before
+      # "Publish iOS" so SPM gets the version even if pod trunk push fails (the
+      # CocoaPods trunk goes read-only on 2026-12-02). A tag pushed with
+      # GITHUB_TOKEN does not trigger workflows, and every release-*.yml only
+      # matches prefixed tags anyway.
+      - name: Publish SwiftPM tag
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+          SOURCE_TAG: ${{ steps.version.outputs.tag }}
+        run: |
+          set -euo pipefail
+
+          if ! [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]]; then
+            echo "❌ '$VERSION' (from $SOURCE_TAG) is not a semver version SwiftPM accepts"
+            exit 1
+          fi
+
+          TARGET_SHA="$(git rev-parse "refs/tags/${SOURCE_TAG}^{commit}")"
+
+          # Ask the remote, not the checkout: the tag may have been pushed after
+          # this job fetched. For an annotated tag the "^{}" line is the commit.
+          REMOTE="$(git ls-remote --tags origin "refs/tags/${VERSION}" "refs/tags/${VERSION}^{}")"
+          EXISTING_SHA="$(echo "$REMOTE" | awk '$2 ~ /\^\{\}$/ {print $1}')"
+          if [ -z "$EXISTING_SHA" ]; then
+            EXISTING_SHA="$(echo "$REMOTE" | awk 'NF {print $1}')"
+          fi
+
+          if [ -n "$EXISTING_SHA" ]; then
+            if [ "$EXISTING_SHA" = "$TARGET_SHA" ]; then
+              echo "✅ Tag $VERSION already points to $TARGET_SHA ($SOURCE_TAG), skipping"
+              exit 0
+            fi
+            echo "❌ Tag $VERSION already exists on $EXISTING_SHA, but $SOURCE_TAG is $TARGET_SHA."
+            echo "   SwiftPM users would get a different commit than CocoaPods users."
+            echo "   Check which one is right and fix the tag by hand before re-running."
+            exit 1
+          fi
+
+          git push origin "${TARGET_SHA}:refs/tags/${VERSION}"
+          echo "🏷️  Pushed tag $VERSION -> $TARGET_SHA ($SOURCE_TAG)"
+
       - name: Publish iOS
         env:
           COCOAPODS_TRUNK_TOKEN: ${{ secrets.COCOAPODS_TRUNK_TOKEN }}
