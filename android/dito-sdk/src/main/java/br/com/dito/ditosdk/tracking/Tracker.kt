@@ -6,9 +6,11 @@ import br.com.dito.ditosdk.CustomData
 import br.com.dito.ditosdk.Dito
 import br.com.dito.ditosdk.Event
 import br.com.dito.ditosdk.Identify
+import br.com.dito.ditosdk.IdentifyOff
 import br.com.dito.ditosdk.service.ActivityMapper
 import br.com.dito.ditosdk.service.MobileIngestClientInterface
 import br.com.dito.ditosdk.utils.formatToISOMillis
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -42,6 +44,13 @@ internal class Tracker(
     private val idLock = Any()
     private var loggedOut = false
     private var logouts = 0
+
+    // Cada identify()/logout() é uma geração: só a mais nova grava o identify no disco.
+    private var generation = 0
+
+    // Completa quando o identify mais novo já está no disco; o send() espera para não carregar um antigo.
+    private var identifyPersisted = CompletableDeferred(Unit)
+
     private val anonymousSend = Mutex()
     private val identifyDisk = Mutex()
     private val tokenState = Mutex()
@@ -97,30 +106,42 @@ internal class Tracker(
             callback?.invoke(null, error)
             return
         }
-        synchronized(idLock) { id = identify.id }
+        val (gen, persisted) = synchronized(idLock) {
+            id = identify.id
+            identifyPersisted = CompletableDeferred()
+            ++generation to identifyPersisted
+        }
         scope.launch {
             if (debug) Log.d("Tracker", "begin identify user: ${identify.id}")
+            // Gravado antes do request: um send() deste usuário durante o request leva este identify, e
+            // não um antigo pendente no disco (que, chegando depois, sobrescreveria o perfil).
+            try {
+                persistIfCurrent(identify, gen, send = false)
+            } finally {
+                persisted.complete(Unit)
+            }
             // Se o device_id aparecer agora, a fila só drena depois deste request, não em paralelo.
             val deviceIdArrived = mapper.claimDeviceIdArrival()
             val activity = mapper.mapIdentify(identify)
             try {
                 client.activity(mapper.buildRequest(identify.id, listOf(activity), null))
-                val current = persistIfCurrent(identify, send = true)
+                val current = persistIfCurrent(identify, gen, send = true)
                 callback?.invoke(OperationStatus.SENT, null)
                 if (current) registerLastToken(identify.id)
                 if (current || deviceIdArrived) trackerRetry?.uploadEventsAfterLiveSuccess()
             } catch (e: Exception) {
                 if (debug) Log.d("Tracker", "identify error: $e", e)
-                persistIfCurrent(identify, send = false)
+                persistIfCurrent(identify, gen, send = false)
                 callback?.invoke(null, e)
                 if (deviceIdArrived) trackerRetry?.uploadEvents()
             }
         }
     }
 
-    // Um logout() ou outro identify() durante o request não pode ter o disco sobrescrito por este usuário.
-    private suspend fun persistIfCurrent(identify: Identify, send: Boolean): Boolean = identifyDisk.withLock {
-        (id == identify.id).also { if (it) trackerOffline.identify(identify, send) }
+    // Um logout() ou outro identify(), mesmo do mesmo usuário, durante o request não pode ter o disco
+    // sobrescrito por este identify.
+    private suspend fun persistIfCurrent(identify: Identify, gen: Int, send: Boolean): Boolean = identifyDisk.withLock {
+        synchronized(idLock) { generation == gen }.also { if (it) trackerOffline.identify(identify, send) }
     }
 
     fun event(event: Event, callback: ((OperationStatus?, Throwable?) -> Unit)? = null) {
@@ -154,6 +175,7 @@ internal class Tracker(
         }
         // Identify deste usuário ainda não enviado vai antes, no mesmo request: o backend não pode
         // receber atividade de um user_id que ainda não conhece.
+        synchronized(idLock) { identifyPersisted }.await()
         val pending = identifyDisk.withLock { trackerOffline.getIdentify() }?.takeIf { it.id == userId && !it.send }
         if (pending == null) {
             val all = if (identifyFirst) listOf(mapper.mapIdentify(Identify(userId))) + activities else activities
@@ -162,9 +184,14 @@ internal class Tracker(
         }
         val identify = mapper.mapIdentify(mapper.fromIdentifyOff(pending))
         client.activity(mapper.buildRequest(userId, listOf(identify) + activities, token))
-        identifyDisk.withLock { if (trackerOffline.getIdentify() == pending) trackerOffline.updateIdentify(userId, true) }
+        markIdentifySent(pending)
         // Como no reenvio do identify pela fila; um register neste request já levou o token.
         if (id == userId && activities.none { it.hasTokenRegister() }) registerLastToken(userId)
+    }
+
+    /** Marca como enviado só se o disco ainda tem a linha que saiu: um identify gravado no meio continua pendente. */
+    internal suspend fun markIdentifySent(sent: IdentifyOff) {
+        identifyDisk.withLock { if (trackerOffline.getIdentify() == sent) trackerOffline.updateIdentify(sent.id, true) }
     }
 
     // user_id "" vai com o device_id: é por ele que o backend resolve o usuário.
@@ -249,6 +276,7 @@ internal class Tracker(
         synchronized(idLock) {
             loggedOut = true
             logouts++
+            generation++
             id = null
             // Como no iOS: o próximo login reenvia o token.
             anonymousState.setConfirmed(null, null)

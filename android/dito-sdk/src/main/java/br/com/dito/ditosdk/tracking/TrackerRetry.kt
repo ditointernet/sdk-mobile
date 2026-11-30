@@ -169,7 +169,7 @@ internal class TrackerRetry(
             val activity = mapper.mapIdentify(identify)
             val request = mapper.buildRequest(identify.id, listOf(activity), null)
             client.activity(request)
-            trackerOffline.updateIdentify(identifyOff.id, true)
+            tracker.markIdentifySent(identifyOff)
             if (tracker.idOrNull == identify.id) tracker.registerLastToken(identify.id)
             null
         } catch (e: Exception) {

@@ -935,6 +935,93 @@ class TrackerTest {
         }
 
     @Test
+    fun `track during the identify request should carry the new identify, not an older pending one`() =
+        testScope.runTest {
+            val requests = anonymousDevice()
+            // identify(user123, email antigo) falhou e ficou pendente no disco.
+            var stored: IdentifyOff? = storedIdentify().copy(email = "antigo@x.com", send = false)
+            every { trackerOffline.getIdentify() } answers { stored }
+            every { trackerOffline.identify(any(), any()) } answers {
+                stored = storedIdentify().copy(id = firstArg<Identify>().id, email = firstArg<Identify>().email, send = secondArg())
+            }
+            every { trackerOffline.updateIdentify(any(), any()) } answers { stored = stored?.copy(send = secondArg()) }
+            val hold = CompletableDeferred<Unit>()
+            coEvery { mockClient.activity(capture(requests)) } coAnswers {
+                if (requests.size == 1) hold.await()
+                Api.Response.getDefaultInstance()
+            }
+            tracker.id = "user123"
+
+            tracker.identify(Identify("user123").apply { email = "novo@x.com" }, null)
+            advanceUntilIdle()
+            tracker.event(Event("purchase"))
+            advanceUntilIdle()
+            hold.complete(Unit)
+            advanceUntilIdle()
+
+            val track = requests.single { r -> r.activitiesList.any { it.hasTrack() } }
+            assertThat(track.activitiesList.first().identify.email).isEqualTo("novo@x.com")
+            assertThat(stored?.email).isEqualTo("novo@x.com")
+            assertThat(stored?.send).isTrue()
+        }
+
+    @Test
+    fun `track that runs before the identify coroutine should still carry the new identify`() = testScope.runTest {
+        val requests = anonymousDevice()
+        var stored: IdentifyOff? = storedIdentify().copy(email = "antigo@x.com", send = false)
+        every { trackerOffline.getIdentify() } answers { stored }
+        every { trackerOffline.identify(any(), any()) } answers {
+            stored = storedIdentify().copy(id = firstArg<Identify>().id, email = firstArg<Identify>().email, send = secondArg())
+        }
+        every { trackerOffline.updateIdentify(any(), any()) } answers { stored = stored?.copy(send = secondArg()) }
+        val hold = CompletableDeferred<Unit>()
+        coEvery { mockClient.activity(capture(requests)) } coAnswers {
+            if (requests.size == 1) hold.await()
+            Api.Response.getDefaultInstance()
+        }
+
+        // A coroutine do track entra na fila antes da do identify.
+        tracker.event(Event("purchase"))
+        tracker.identify(Identify("user123").apply { email = "novo@x.com" }, null)
+        advanceUntilIdle()
+        hold.complete(Unit)
+        advanceUntilIdle()
+
+        val track = requests.single { r -> r.activitiesList.any { it.hasTrack() } }
+        assertThat(track.userId).isEqualTo("user123")
+        assertThat(track.activitiesList.first().identify.email).isEqualTo("novo@x.com")
+    }
+
+    @Test
+    fun `older identify of the same user failing after the newer one should not overwrite it on disk`() =
+        testScope.runTest {
+            val requests = anonymousDevice()
+            var stored: IdentifyOff? = null
+            every { trackerOffline.getIdentify() } answers { stored }
+            every { trackerOffline.identify(any(), any()) } answers {
+                stored = storedIdentify().copy(id = firstArg<Identify>().id, email = firstArg<Identify>().email, send = secondArg())
+            }
+            val hold = CompletableDeferred<Unit>()
+            coEvery { mockClient.activity(capture(requests)) } coAnswers {
+                if (requests.size == 1) {
+                    hold.await()
+                    throw Exception("timeout")
+                }
+                Api.Response.getDefaultInstance()
+            }
+
+            tracker.identify(Identify("user123").apply { email = "antigo@x.com" }, null)
+            advanceUntilIdle()
+            tracker.identify(Identify("user123").apply { email = "novo@x.com" }, null)
+            advanceUntilIdle()
+            hold.complete(Unit)
+            advanceUntilIdle()
+
+            assertThat(stored?.email).isEqualTo("novo@x.com")
+            assertThat(stored?.send).isTrue()
+        }
+
+    @Test
     fun `live track should not carry a pending identify of another user`() = testScope.runTest {
         val requests = anonymousDevice()
         every { trackerOffline.getIdentify() } returns storedIdentify().copy(id = "other-user", send = false)
