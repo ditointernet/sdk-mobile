@@ -77,7 +77,9 @@ internal class TrackerRetry(
 
     private fun checkIdentify() {
         scope.launch {
-            val identifyOff = trackerOffline.getIdentify() ?: return@launch
+            // Um identify() em andamento grava o novo antes; sem esperar, o reenvio mandaria o antigo.
+            tracker.awaitIdentifyPersisted()
+            val identifyOff = tracker.readIdentify() ?: return@launch
             if (identifyOff.send) return@launch
             try {
                 val identify = mapper.fromIdentifyOff(identifyOff)
