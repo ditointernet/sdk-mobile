@@ -175,8 +175,8 @@ internal class Tracker(
         }
         // Identify deste usuário ainda não enviado vai antes, no mesmo request: o backend não pode
         // receber atividade de um user_id que ainda não conhece.
-        synchronized(idLock) { identifyPersisted }.await()
-        val pending = identifyDisk.withLock { trackerOffline.getIdentify() }?.takeIf { it.id == userId && !it.send }
+        awaitIdentifyPersisted()
+        val pending = readIdentify()?.takeIf { it.id == userId && !it.send }
         if (pending == null) {
             val all = if (identifyFirst) listOf(mapper.mapIdentify(Identify(userId))) + activities else activities
             client.activity(mapper.buildRequest(userId, all, token))
@@ -188,6 +188,11 @@ internal class Tracker(
         // Como no reenvio do identify pela fila; um register neste request já levou o token.
         if (id == userId && activities.none { it.hasTokenRegister() }) registerLastToken(userId)
     }
+
+    /** Espera o identify mais novo chegar ao disco: quem lê o pendente antes disso pode pegar um antigo. */
+    internal suspend fun awaitIdentifyPersisted() = synchronized(idLock) { identifyPersisted }.await()
+
+    internal suspend fun readIdentify(): IdentifyOff? = identifyDisk.withLock { trackerOffline.getIdentify() }
 
     /** Marca como enviado só se o disco ainda tem a linha que saiu: um identify gravado no meio continua pendente. */
     internal suspend fun markIdentifySent(sent: IdentifyOff) {

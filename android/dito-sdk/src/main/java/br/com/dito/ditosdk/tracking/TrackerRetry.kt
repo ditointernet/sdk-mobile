@@ -162,7 +162,9 @@ internal class TrackerRetry(
 
     /** O id do identify pendente cujo reenvio falhou; `null` se não havia ou se saiu. */
     private suspend fun checkIdentify(): String? {
-        val identifyOff = trackerOffline.getIdentify() ?: return null
+        // Um identify() em andamento grava o novo antes; sem esperar, o reenvio mandaria o antigo.
+        tracker.awaitIdentifyPersisted()
+        val identifyOff = tracker.readIdentify() ?: return null
         if (identifyOff.send) return null
         return try {
             val identify = mapper.fromIdentifyOff(identifyOff)
