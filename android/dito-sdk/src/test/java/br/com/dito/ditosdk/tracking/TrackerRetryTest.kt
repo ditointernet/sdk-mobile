@@ -113,6 +113,26 @@ class TrackerRetryTest {
     }
 
     @Test
+    fun `checkIdentify should not mark as sent a newer identify written during its request`() = testScope.runTest {
+        val requests = captureRequests("device-1")
+        var stored = storedIdentify().copy(email = "antigo@x.com", send = false)
+        every { trackerOffline.getIdentify() } answers { stored }
+        every { trackerOffline.updateIdentify(any(), any()) } answers { stored = stored.copy(send = secondArg()) }
+        coEvery { mockClient.activity(capture(requests)) } coAnswers {
+            // identify(user123, email novo) gravado enquanto o reenvio do antigo está no ar.
+            stored = stored.copy(email = "novo@x.com", send = false)
+            Api.Response.getDefaultInstance()
+        }
+
+        trackerRetry.uploadEvents()
+        advanceUntilIdle()
+
+        assertThat(requests.first().activitiesList.single().identify.email).isEqualTo("antigo@x.com")
+        verify(exactly = 0) { trackerOffline.updateIdentify(any(), any()) }
+        assertThat(stored.send).isFalse()
+    }
+
+    @Test
     fun `checkEvent should delete event when retry limit reached`() = testScope.runTest {
         val eventOff = EventOff(1, "a1", "x", null, null, "t", 5)
         every { trackerOffline.getAllEvents() } returns listOf(eventOff)
