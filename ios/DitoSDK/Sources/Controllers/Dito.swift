@@ -622,10 +622,12 @@ extension Dito {
     reconnectRetry = nil
     if self.reachability.connection != .unavailable {
       DitoRetry.cancelScheduledPass()
+      let reconnectedAt = DitoRetry.now()
       retry.loadOffline(ignoringBackoff: true)
+      // Reachability may report the network before it works: if the pass above failed for that, try again.
       let work = DispatchWorkItem {
         if self.reachability.connection != .unavailable {
-          self.retry.loadOffline()
+          self.retry.loadOffline(ignoringFailuresSince: reconnectedAt)
         }
       }
       reconnectRetry = work
