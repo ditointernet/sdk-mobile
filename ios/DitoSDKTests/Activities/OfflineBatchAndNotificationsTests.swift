@@ -475,6 +475,69 @@ final class OfflineBatchAndNotificationsTests: XCTestCase {
         XCTAssertEqual(DitoIdentifyOffline.shared.identityState, .identified(userId))
     }
 
+    private func identifyResult(_ sut: DitoIdentify, userId: String) async -> Result<DitoOperationStatus, Error> {
+        await withCheckedContinuation { cont in
+            sut.identify(id: userId, data: DitoUser(email: "repeat-identify@example.com")) { cont.resume(returning: $0) }
+        }
+    }
+
+    func testIdentifySameUserFailsByNetwork_keepsUserIdentified_tracksGoWithUser_andRetryResendsIdentify() async throws {
+        let userId = "uid-repeat-network-1"
+        XCTAssertTrue(DitoIdentifyDataManager.shared.save(id: userId, reference: userId, json: nil, send: true))
+        let mock = MockMobileIngestClient()
+        mock.shouldSucceed = false
+        mock.errorToThrow = MobileIngestError(message: "offline", code: .unavailable)
+
+        let result = await identifyResult(DitoIdentify(retry: DitoRetry(client: mock), client: mock), userId: userId)
+
+        guard case .success(.savedLocally) = result else { return XCTFail("esperado savedLocally, veio \(result)") }
+        XCTAssertEqual(DitoIdentifyOffline.shared.identityState, .identified(userId))
+        XCTAssertEqual(DitoIdentifyOffline.shared.getIdentify?.send, false, "o identify fica guardado para o retry")
+
+        let trackMock = MockMobileIngestClient()
+        DitoTrack(client: trackMock).track(data: DitoEvent(action: "after_repeat_identify_failed", customData: nil))
+        await waitForActivityCalls(trackMock, count: 1)
+        XCTAssertEqual(trackMock.lastActivityRequest?.userID, userId)
+
+        mock.shouldSucceed = true
+        await DitoRetry(client: mock).runLoadOffline()
+        XCTAssertEqual(
+            mock.allActivityRequests.filter { $0.userID == userId && $0.activities.first?.type == .activityIdentify }.count,
+            2,
+            "o retry reenvia o identify"
+        )
+        XCTAssertEqual(DitoIdentifyOffline.shared.getIdentify?.send, true)
+        XCTAssertEqual(DitoIdentifyOffline.shared.identityState, .identified(userId))
+    }
+
+    func testIdentifySameUserRefusedByServer_keepsUserIdentified_butFails() async throws {
+        let userId = "uid-repeat-refused-1"
+        XCTAssertTrue(DitoIdentifyDataManager.shared.save(id: userId, reference: userId, json: nil, send: true))
+        let mock = MockMobileIngestClient()
+        mock.shouldSucceed = false
+        mock.errorToThrow = MobileIngestError(message: "invalid payload", code: .invalidArgument)
+
+        let result = await identifyResult(DitoIdentify(retry: DitoRetry(client: mock), client: mock), userId: userId)
+
+        guard case .failure(let error) = result else { return XCTFail("esperado failure, veio \(result)") }
+        XCTAssertTrue((error as? MobileIngestError)?.isClientRejection == true)
+        XCTAssertEqual(DitoIdentifyOffline.shared.identityState, .identified(userId))
+        XCTAssertEqual(DitoIdentifyOffline.shared.getIdentify?.send, false)
+    }
+
+    func testIdentifyAnotherUserFails_staysPendingAndFails() async throws {
+        XCTAssertTrue(DitoIdentifyDataManager.shared.save(id: "uid-confirmed-a-1", reference: "uid-confirmed-a-1", json: nil, send: true))
+        let userB = "uid-other-b-1"
+        let mock = MockMobileIngestClient()
+        mock.shouldSucceed = false
+
+        let result = await identifyResult(DitoIdentify(retry: DitoRetry(client: mock), client: mock), userId: userB)
+
+        guard case .failure = result else { return XCTFail("esperado failure, veio \(result)") }
+        XCTAssertEqual(DitoIdentifyOffline.shared.identityState, .pending)
+        XCTAssertEqual(DitoIdentifyOffline.shared.getIdentify?.id, userB)
+    }
+
     func testIdentifiedSendsWithoutDeviceId_callNoIngestAndAreQueued() async throws {
         DeviceIdProvider.setForTests("")
         let userId = "uid-no-device-immediate-1"
