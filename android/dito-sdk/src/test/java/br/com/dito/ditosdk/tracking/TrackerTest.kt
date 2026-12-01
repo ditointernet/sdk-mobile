@@ -1165,6 +1165,86 @@ class TrackerTest {
         assertThat(instantOf(click.timestamp)).isEqualTo(parseISO(clickedAt.captured)!!.toInstant())
     }
 
+    @Test
+    fun `live track success should flush the offline queue`() = testScope.runTest {
+        val retry = mockRetry()
+
+        tracker.event(Event("purchase"))
+        advanceUntilIdle()
+
+        verify(exactly = 1) { retry.uploadEventsAfterLiveSuccess() }
+    }
+
+    @Test
+    fun `live receipt success should flush the offline queue`() = testScope.runTest {
+        val retry = mockRetry()
+
+        tracker.notificationReceived(notificationReadData())
+        advanceUntilIdle()
+
+        verify(exactly = 1) { retry.uploadEventsAfterLiveSuccess() }
+    }
+
+    @Test
+    fun `live click success should flush the offline queue`() = testScope.runTest {
+        val retry = mockRetry()
+
+        tracker.notificationClick("notif123", "ref123", "user123")
+        advanceUntilIdle()
+
+        verify(exactly = 1) { retry.uploadEventsAfterLiveSuccess() }
+    }
+
+    @Test
+    fun `failed live track should be queued and not flush the offline queue`() = testScope.runTest {
+        val retry = mockRetry()
+        coEvery { mockClient.activity(any()) } throws Exception("err")
+
+        tracker.event(Event("purchase"))
+        advanceUntilIdle()
+
+        verify { trackerOffline.event(any(), any(), any(), any(), any()) }
+        verify(exactly = 0) { retry.uploadEventsAfterLiveSuccess() }
+    }
+
+    @Test
+    fun `failed live receipt should be queued and not flush the offline queue`() = testScope.runTest {
+        val retry = mockRetry()
+        coEvery { mockClient.activity(any()) } throws Exception("err")
+
+        tracker.notificationReceived(notificationReadData())
+        advanceUntilIdle()
+
+        verify { trackerOffline.event(any(), any(), any(), any(), any()) }
+        verify(exactly = 0) { retry.uploadEventsAfterLiveSuccess() }
+    }
+
+    @Test
+    fun `failed live click should be queued and not flush the offline queue`() = testScope.runTest {
+        val retry = mockRetry()
+        coEvery { mockClient.activity(any()) } throws Exception("err")
+
+        tracker.notificationClick("notif123", "ref123", "user123")
+        advanceUntilIdle()
+
+        verify { trackerOffline.notificationRead(any(), any(), any(), any(), any(), any(), any()) }
+        verify(exactly = 0) { retry.uploadEventsAfterLiveSuccess() }
+    }
+
+    @Test
+    fun `queue resend through send should not request another pass`() = testScope.runTest {
+        val retry = mockRetry()
+        val activity = ActivityMapper(context).mapTrack(Event("purchase"), "a1", "2026-11-27T10:00:00-0300")
+
+        tracker.send(null, listOf(activity), null)
+        advanceUntilIdle()
+
+        coVerify { mockClient.activity(any()) }
+        verify(exactly = 0) { retry.uploadEventsAfterLiveSuccess() }
+    }
+
+    private fun mockRetry(): TrackerRetry = mockk<TrackerRetry>(relaxed = true).also { tracker.setTrackerRetry(it) }
+
     private fun instantOf(t: com.google.protobuf.Timestamp) = java.time.Instant.ofEpochSecond(t.seconds, t.nanos.toLong())
 
     private fun setAndroidId(value: String) {

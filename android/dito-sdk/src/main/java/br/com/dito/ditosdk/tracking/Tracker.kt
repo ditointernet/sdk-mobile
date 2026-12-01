@@ -168,6 +168,7 @@ internal class Tracker(
             try {
                 send(userId, listOf(activity), null)
                 callback?.invoke(OperationStatus.SENT, null)
+                trackerRetry?.uploadEventsAfterLiveSuccess()
             } catch (e: Exception) {
                 handleEventError(e, event, activityId, at, userId, owner)
                 callback?.invoke(OperationStatus.SAVED_LOCALLY, null)
@@ -345,6 +346,7 @@ internal class Tracker(
             )
             try {
                 client.activity(mapper.buildRequest(data.userId, listOf(identifyActivity, receipt), null))
+                trackerRetry?.uploadEventsAfterLiveSuccess()
             } catch (e: Exception) {
                 // Sem isto, uma entrega perdida era indistinguível de uma entrega bem-sucedida: sem
                 // log, sem fila, sem rastro. A linha leva a hora da entrega, não a do retry.
@@ -387,6 +389,7 @@ internal class Tracker(
             val activity = mapper.mapNotificationClick(notificationId, userId, activityId, data, logId, notificationName, clickedAt)
             try {
                 client.activity(mapper.buildRequest(userId, listOf(activity), null))
+                trackerRetry?.uploadEventsAfterLiveSuccess()
             } catch (e: Exception) {
                 Log.e("Tracker", "Falha ao enviar o clique da notificação $notificationId; enfileirado para retry.", e)
                 trackerOffline.notificationRead(activityId, notificationId, userId, clickedAt, data, logId, notificationName)
