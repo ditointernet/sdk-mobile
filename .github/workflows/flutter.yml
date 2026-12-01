@@ -4,21 +4,27 @@ on:
   pull_request:
     paths:
       - 'flutter/**'
+      - 'scripts/flutter-ci-app.sh'
       - '.github/workflows/flutter.yml'
 
 # Versão fixa para build reproduzível: `channel: stable` sozinho faz o CI seguir o
 # stable mais recente, então a mesma revisão do repo pode passar hoje e falhar amanhã
 # sem nenhuma mudança de código. Ao bumpar, rode `flutter analyze` e `flutter test`
 # localmente na mesma versão e confira o par `sdk:`/`flutter:` do pubspec.
+#
+# Esta versão vale só para o job `build` (analyze e test). Os jobs de compilação usam as
+# versões da própria matriz, porque o que eles testam é justamente cada versão.
 env:
   FLUTTER_VERSION: '3.44.5'
 
 jobs:
-  build:
+  changes:
     runs-on: ubuntu-latest
+    outputs:
+      has_changes: ${{ steps.check-changes.outputs.has_changes }}
 
     steps:
-    - uses: actions/checkout@v3
+    - uses: actions/checkout@v4
       with:
         fetch-depth: 0
 
@@ -37,60 +43,180 @@ jobs:
           BASE_REF="HEAD~1"
         fi
 
-        CHANGED_FILES=$(git diff --name-only "$BASE_REF".."$HEAD_REF" | grep -E "^(flutter/|\.github/workflows/flutter\.yml$)" || true)
+        CHANGED_FILES=$(git diff --name-only "$BASE_REF".."$HEAD_REF" | grep -E "^(flutter/|scripts/flutter-ci-app\.sh$|\.github/workflows/flutter\.yml$)" || true)
 
         if [ -z "$CHANGED_FILES" ]; then
           echo "has_changes=false" >> $GITHUB_OUTPUT
           exit 0
         fi
 
-        CODE_CHANGES=$(echo "$CHANGED_FILES" | grep -vE "(test/|.*_test\.dart$|\.github/workflows/flutter\.yml$)" | grep -E "\.(dart|yaml|yml|json)$" || true)
+        # Lista do que conta como código, e não do que não conta, para que um arquivo novo
+        # não dispare o CI sem alguém decidir isso aqui. Além de Dart e da configuração do
+        # pub, entram os arquivos nativos: Gradle, manifest e Kotlin no Android; Swift
+        # (inclui o Package.swift), podspec e manifesto de privacidade no iOS.
+        CODE_CHANGES=$(echo "$CHANGED_FILES" \
+          | grep -vE "(test/|.*_test\.dart$|\.github/workflows/flutter\.yml$|scripts/flutter-ci-app\.sh$)" \
+          | grep -E "\.(dart|yaml|yml|json|gradle|kts|kt|xml|properties|swift|podspec|xcprivacy)$" || true)
 
-        if [ -n "$CODE_CHANGES" ] || echo "$CHANGED_FILES" | grep -q "\.github/workflows/flutter\.yml$"; then
+        if [ -n "$CODE_CHANGES" ] || echo "$CHANGED_FILES" | grep -qE "(\.github/workflows/flutter\.yml|scripts/flutter-ci-app\.sh)$"; then
           echo "has_changes=true" >> $GITHUB_OUTPUT
         else
           echo "has_changes=false" >> $GITHUB_OUTPUT
         fi
 
+  build:
+    needs: changes
+    if: needs.changes.outputs.has_changes == 'true'
+    runs-on: ubuntu-latest
+
+    steps:
+    - uses: actions/checkout@v4
+
     - name: Set up Flutter
-      if: steps.check-changes.outputs.has_changes == 'true'
       uses: subosito/flutter-action@v2
       with:
         channel: 'stable'
         flutter-version: ${{ env.FLUTTER_VERSION }}
+        cache: true
 
     - name: Configure Flutter
-      if: steps.check-changes.outputs.has_changes == 'true'
       run: |
         flutter config --no-analytics
         flutter config --no-cli-animations
 
     - name: Check the DitoSDK version the plugin asks for
-      if: steps.check-changes.outputs.has_changes == 'true'
       run: ./scripts/check-version-pins.sh
 
     - name: Install dependencies
-      if: steps.check-changes.outputs.has_changes == 'true'
       run: |
         cd flutter
         flutter pub get
 
     - name: Analyze code
-      if: steps.check-changes.outputs.has_changes == 'true'
       run: |
         cd flutter
         flutter analyze
 
     - name: Run tests
-      if: steps.check-changes.outputs.has_changes == 'true'
       run: |
         cd flutter
         flutter test
 
     - name: Upload artifacts
-      if: steps.check-changes.outputs.has_changes == 'true'
       uses: actions/upload-artifact@v4
       with:
         name: flutter-build
         path: flutter/build
         if-no-files-found: ignore
+
+  # Compila o plugin dentro de um app novo (`flutter create`), uma vez por combinação da
+  # matriz. Detalhes em scripts/flutter-ci-app.sh.
+  build-android:
+    needs: changes
+    if: needs.changes.outputs.has_changes == 'true'
+    runs-on: ubuntu-latest
+    name: build-android (Flutter ${{ matrix.flutter }}, ${{ matrix.label }})
+
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - flutter: '3.38.10'
+            label: 'AGP 8'
+          # Entram com as tarefas que fazem o plugin compilar no AGP 9:
+          # NOT-5673 (namespace próprio) e NOT-5674 (kotlin-android condicional).
+          # - flutter: '3.50.1'
+          #   label: 'AGP 9, builtInKotlin=true'
+          # - flutter: '3.50.1'
+          #   label: 'AGP 9, builtInKotlin=false'
+
+    steps:
+    - uses: actions/checkout@v4
+
+    - name: Set up JDK
+      uses: actions/setup-java@v4
+      with:
+        distribution: 'temurin'
+        java-version: '17'
+
+    # A versão do Flutter entra na chave porque cada template traz o próprio AGP e Gradle:
+    # com uma chave só, a entrada AGP 8 e a AGP 9 da matriz brigariam pelo mesmo cache.
+    - name: Cache Gradle
+      uses: actions/cache@v4
+      with:
+        path: |
+          ~/.gradle/caches
+          ~/.gradle/wrapper
+        key: gradle-${{ runner.os }}-${{ matrix.flutter }}-${{ hashFiles('flutter/android/build.gradle') }}
+        restore-keys: |
+          gradle-${{ runner.os }}-${{ matrix.flutter }}-
+
+    - name: Set up Flutter
+      uses: subosito/flutter-action@v2
+      with:
+        channel: 'stable'
+        flutter-version: ${{ matrix.flutter }}
+        cache: true
+
+    - name: Configure Flutter
+      run: |
+        flutter config --no-analytics
+        flutter config --no-cli-animations
+
+    - name: Build APK
+      run: ./scripts/flutter-ci-app.sh android
+
+  build-ios:
+    needs: changes
+    if: needs.changes.outputs.has_changes == 'true'
+    runs-on: macos-latest
+    name: build-ios (Flutter ${{ matrix.flutter }}, ${{ matrix.label }})
+
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - flutter: '3.38.10'
+            label: 'CocoaPods'
+            spm: false
+          # Entram com a NOT-5672 (Package.swift no plugin):
+          # - flutter: '3.38.10'
+          #   label: 'SPM'
+          #   spm: true
+          # - flutter: '3.50.1'
+          #   label: 'SPM'
+          #   spm: true
+
+    steps:
+    - uses: actions/checkout@v4
+
+    - name: Set up Flutter
+      uses: subosito/flutter-action@v2
+      with:
+        channel: 'stable'
+        flutter-version: ${{ matrix.flutter }}
+        cache: true
+
+    - name: Configure Flutter
+      run: |
+        flutter config --no-analytics
+        flutter config --no-cli-animations
+        if [ "${{ matrix.spm }}" = "true" ]; then
+          flutter config --enable-swift-package-manager
+        else
+          flutter config --no-enable-swift-package-manager
+        fi
+
+    # O app é recriado a cada execução e não tem Podfile.lock versionado, então a chave
+    # usa o podspec do plugin: é ele que decide quais pods (Firebase, DitoSDK) baixar.
+    - name: Cache CocoaPods
+      if: matrix.spm == false
+      uses: actions/cache@v4
+      with:
+        path: ~/Library/Caches/CocoaPods
+        key: cocoapods-${{ runner.os }}-${{ matrix.flutter }}-${{ hashFiles('flutter/ios/dito_sdk.podspec') }}
+        restore-keys: |
+          cocoapods-${{ runner.os }}-${{ matrix.flutter }}-
+
+    - name: Build iOS (simulator)
+      run: ./scripts/flutter-ci-app.sh ios

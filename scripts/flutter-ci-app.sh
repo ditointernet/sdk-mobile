@@ -1,0 +1,87 @@
+#!/bin/bash
+#
+# Compila o plugin Flutter dentro de um app recém-criado, do jeito que um cliente o usa.
+#
+#   scripts/flutter-ci-app.sh android
+#   scripts/flutter-ci-app.sh ios
+#
+# Por que um app descartável e não o flutter/sample_application: o sample exige
+# DITO_API_KEY/DITO_API_SECRET no Gradle, depende de um google-services.json que não está
+# no repositório e fixa a versão do AGP. Já o `flutter create` usa o template da versão do
+# Flutter que está rodando, então o Flutter 3.38 gera um app com AGP 8 e o 3.50, com AGP 9.
+# São esses templates que os apps dos clientes herdam.
+#
+# Variáveis opcionais:
+#   CI_APP_DIR  onde criar o app (padrão: diretório temporário). Precisa não existir.
+#
+# O SPM do iOS não é escolhido aqui: ele vem de `flutter config --enable-swift-package-manager`,
+# que o job roda antes deste script.
+
+set -euo pipefail
+
+platform="${1:-}"
+case "$platform" in
+  android|ios) ;;
+  *)
+    echo "uso: $0 <android|ios>" >&2
+    exit 2
+    ;;
+esac
+
+repo_root="$(cd "$(dirname "$0")/.." && pwd)"
+plugin_dir="$repo_root/flutter"
+app_dir="${CI_APP_DIR:-$(mktemp -d)/dito_ci_app}"
+
+fail() {
+  echo "❌ $1" >&2
+  exit 1
+}
+
+# Pisos que o plugin declara. Um app novo nasce com valores menores, e o build falharia por
+# isso e não por um defeito do plugin.
+#   Android: minSdk 26, em flutter/android/build.gradle
+#   iOS: 16.0, em flutter/ios/dito_sdk.podspec
+android_min_sdk=26
+ios_min_version=16.0
+
+flutter --version
+
+echo "▶ Criando app em $app_dir"
+flutter create --platforms "$platform" --org br.com.dito.ci --project-name dito_ci_app "$app_dir"
+cd "$app_dir"
+
+echo "▶ Adicionando dito_sdk por path ($plugin_dir)"
+flutter pub add dito_sdk --path "$plugin_dir"
+
+if [ "$platform" = android ]; then
+  gradle_file=android/app/build.gradle.kts
+  [ -f "$gradle_file" ] || fail "$gradle_file não existe: o template do Flutter mudou."
+  sed -i.bak -E "s/minSdk = flutter\.minSdkVersion/minSdk = $android_min_sdk/" "$gradle_file"
+  rm -f "$gradle_file.bak"
+  grep -q "minSdk = $android_min_sdk" "$gradle_file" \
+    || fail "não consegui fixar minSdk = $android_min_sdk em $gradle_file: o template do Flutter mudou."
+
+  echo "▶ flutter build apk"
+  flutter build apk
+else
+  pbxproj=ios/Runner.xcodeproj/project.pbxproj
+  sed -i.bak -E "s/IPHONEOS_DEPLOYMENT_TARGET = [0-9.]+;/IPHONEOS_DEPLOYMENT_TARGET = $ios_min_version;/" "$pbxproj"
+  rm -f "$pbxproj.bak"
+  grep -q "IPHONEOS_DEPLOYMENT_TARGET = $ios_min_version;" "$pbxproj" \
+    || fail "não consegui fixar IPHONEOS_DEPLOYMENT_TARGET = $ios_min_version em $pbxproj."
+
+  # Com CocoaPods, o Podfile só aparece depois do `pub add`, e nasce com a linha de
+  # plataforma comentada. Com SPM ligado e nenhum outro plugin em CocoaPods, ele pode nem
+  # existir, e aí não há o que ajustar.
+  if [ -f ios/Podfile ]; then
+    sed -i.bak -E "s/^#? *platform :ios, '[0-9.]+'/platform :ios, '$ios_min_version'/" ios/Podfile
+    rm -f ios/Podfile.bak
+    grep -q "^platform :ios, '$ios_min_version'" ios/Podfile \
+      || fail "não consegui fixar platform :ios, '$ios_min_version' no Podfile."
+  fi
+
+  echo "▶ flutter build ios --simulator"
+  flutter build ios --simulator --no-codesign
+fi
+
+echo "✅ $platform compilou"
