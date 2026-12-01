@@ -18,7 +18,7 @@ Com o Dito Android SDK você pode:
 
 | Requisito        | Versão Mínima |
 | ---------------- | ------------- |
-| Android API      | 25+           |
+| Android API      | 26+           |
 | Kotlin           | 1.9+          |
 | Gradle           | 7.0+          |
 | Firebase Android SDK | 20.0+     |
@@ -77,25 +77,30 @@ Se `API_SECRET` ficar de fora, a SDK usa autenticação `X-Api-Key` com a `API_K
 `packageName` do app. Com as duas, usa o modelo legado (`platform_api_key` +
 assinatura SHA1 da secret).
 
-> ### ⚠️ Flutter, React Native e híbridos: a chave no manifest **não é opcional**
+> ### Flutter, React Native e híbridos: credencial no processo aberto pelo push
 >
-> Se o seu app inicializa a SDK por código — `Dito.init(context, apiKey, apiSecret)`,
-> que é o que os plugins de Flutter e React Native fazem — **você ainda precisa da
-> `br.com.dito.API_KEY` no `AndroidManifest.xml`.** Não é redundância; são dois
-> processos diferentes.
+> Quando o app está encerrado e um push chega ou é tocado, a SDK sobe num **processo
+> novo**, onde o Dart/JS que chamaria `Dito.init(...)` ainda não rodou. Nesse processo a
+> SDK procura a credencial nesta ordem:
 >
-> Quando o app está encerrado e o utilizador toca numa notificação, a
-> `NotificationOpenedActivity` sobe num **processo novo**, onde o Dart/JS que chamaria
-> `Dito.init(...)` ainda não correu. Ela então chama a variante que lê o manifest, e
-> sem a chave essa chamada lança. O efeito é enganoso:
+> 1. `br.com.dito.API_KEY` (e `API_SECRET`) do manifest;
+> 2. a credencial do último `Dito.init(context, apiKey, apiSecret)` feito por código, que
+>    a SDK grava numa SharedPreferences privada: a chave e, no modo legado, só o hash
+>    SHA1 do secret, nunca o secret puro;
+> 3. sem nenhuma das duas, não inicializa: o app abre normalmente, mas a entrega e o
+>    clique no corpo não são registrados.
 >
-> | Toque | Sem a chave no manifest |
+> Por isso a chave no manifest não é obrigatória para quem inicializa por código, com uma
+> ressalva: a credencial gravada só existe depois que o app rodou o `init` por código pelo
+> menos uma vez nesta instalação. Se o manifest tiver chave, ela vence a gravada; não
+> declare no manifest uma chave diferente da usada no código.
+>
+> | Toque | Sem credencial no manifest nem gravada |
 > | --- | --- |
-> | **num botão** de acção | funciona — o broadcast não passa pelo tracker |
-> | **no corpo** da notificação | o clique não é registado |
+> | **num botão** de ação | o app abre; o clique não é registrado |
+> | **no corpo** da notificação | o app abre; o clique não é registrado |
 >
-> Quem testa só o botão conclui que está tudo bem. Confirme no **manifest mesclado**,
-> não no fonte — um `android:value="${DITO_API_KEY}"` cujo placeholder não resolve
+> Se usar a chave no manifest, confirme no **manifest mesclado**, não no fonte — um `android:value="${DITO_API_KEY}"` cujo placeholder não resolve
 > chega como string vazia, e a SDK trata vazio igual a ausente:
 >
 > ```bash
@@ -156,7 +161,7 @@ fun init(context: Context?, options: Options?)
 **Retorno**: Nenhum
 
 **Possíveis Erros**:
-- `RuntimeException`: Lançado se `API_KEY` ou `API_SECRET` não estiverem configurados no `AndroidManifest.xml`
+- `RuntimeException`: Lançado se `API_KEY` não estiver configurada no `AndroidManifest.xml`. Sem `API_SECRET`, a SDK usa a chave móvel (`X-Api-Key`)
 
 **Exemplo**:
 ```kotlin
@@ -174,7 +179,34 @@ class MyApplication : Application() {
 
 **Notas**:
 - Deve ser chamado apenas uma vez durante o ciclo de vida da aplicação
-- As credenciais devem estar configuradas no `AndroidManifest.xml`
+- Esta forma lê as credenciais do `AndroidManifest.xml`; para passar a credencial em código, use a forma abaixo
+
+### init com credencial em código
+
+**Descrição**: Inicializa o SDK com a credencial passada em código, sem `meta-data` no manifesto. É a forma usada pelas bridges (React Native, Flutter) e por apps que trocam de marca em tempo de execução. A credencial fica gravada no aparelho (o secret só como hash) para o processo aberto por um push com o app fechado.
+
+**Assinatura**:
+```kotlin
+fun init(context: Context?, apiKey: String, apiSecret: String = "", options: Options? = null)
+```
+
+**Parâmetros**:
+| Nome | Tipo | Obrigatório | Descrição |
+|------|------|-------------|-----------|
+| context | Context? | Sim | Contexto da aplicação |
+| apiKey | String | Sim | Chave da plataforma ou, sem `apiSecret`, a chave móvel (`X-Api-Key`) |
+| apiSecret | String | Não | Secret do modelo antigo; vazio ou omitido usa a chave móvel com o `packageName` do app |
+| options | Options? | Não | Opções de configuração (retry, debug) |
+
+**Exemplo**:
+```kotlin
+Dito.init(this, apiKey = "your-mobile-key", options = Options(retry = 5))
+```
+
+**Notas**:
+- Chamar de novo com a mesma credencial mantém o Tracker e a fila; com outra credencial, o Tracker é recriado com ela
+- Evento e clique que ficam na fila guardam a credencial de quando foram feitos. Depois de um `init` com outra credencial, os que já têm usuário (evento com identify aceito, clique com o usuário do push) saem com a credencial deles; evento sem usuário e identify pendente daquela credencial ficam na fila, sem gastar tentativa, até um `init` com aquela credencial de novo, e aí o identify sai antes dos eventos
+- O usuário identificado com outra credencial não vale depois da troca: até um `identify` com a credencial nova, evento sai anônimo, evento sem usuário fica na fila e o token não é reenviado. Chame `identify` logo depois de um `init` com outra credencial
 
 ---
 
@@ -338,23 +370,26 @@ FirebaseMessaging.getInstance().token.addOnCompleteListener { task ->
 
 **Assinatura**:
 ```kotlin
-fun unregisterDevice(token: String?)
+fun unregisterDevice(token: String?, callback: ((DitoOperationStatus?, Throwable?) -> Unit)? = null)
 ```
 
 **Parâmetros**:
 | Nome | Tipo | Obrigatório | Descrição |
 |------|------|-------------|-----------|
 | token | String? | Sim | Token FCM do dispositivo a ser removido |
+| callback | ((DitoOperationStatus?, Throwable?) -> Unit)? | Não | Chamado depois do envio: `SENT` ou o erro, sem reenvio |
 
 **Retorno**: Nenhum
 
-**Possíveis Erros**: Nenhum (método retorna silenciosamente se token for null ou vazio)
+**Possíveis Erros**: Nenhum. Se o token for null ou vazio, o método retorna sem enviar e **sem chamar o callback**; quem espera o callback deve tratar esse caso antes
 
 **Exemplo**:
 ```kotlin
 val token = FirebaseMessaging.getInstance().token.result
-if (token != null) {
-    Dito.unregisterDevice(token)
+if (!token.isNullOrEmpty()) {
+    Dito.unregisterDevice(token) { _, error ->
+        if (error != null) Log.e("Dito", "unregister falhou", error)
+    }
 }
 ```
 
@@ -647,6 +682,24 @@ Se você precisa integrar com **OneSignal, Braze, ou outros SDKs de notificaçã
 
 O Android permite apenas UM `FirebaseMessagingService` por app. O guia acima mostra como criar um serviço delegador que funciona com múltiplos SDKs simultaneamente.
 
+### Push com o app aberto sem interromper (`silent`)
+
+`DitoNotificationHandler.handleNotification(remoteMessage, silent = true)` exibe a
+notificação só na central, sem som, vibração nem heads-up. Serve ao app que não quer
+interromper quem está com ele aberto; o padrão é `silent = false`, que exibe como sempre:
+
+```kotlin
+override fun onMessageReceived(remoteMessage: RemoteMessage) {
+    if (ditoHandler.canHandle(remoteMessage)) {
+        ditoHandler.handleNotification(remoteMessage, silent = appEmPrimeiroPlano())
+        return
+    }
+    super.onMessageReceived(remoteMessage)
+}
+```
+
+O `canHandle` só aceita `channel` exatamente igual a `"DITO"`.
+
 ### Customização de Notificações com `DitoNotificationOptions` (recomendado)
 
 A partir da versão 4.0.0, use `Dito.setNotificationOptions(DitoNotificationOptions(...))` para personalizar as notificações push. Pode ser chamado a qualquer momento após o `Dito.init()`.
@@ -806,10 +859,10 @@ Se você não configurar um ícone customizado, o SDK usará o ícone do aplicat
 
 **O clique não é registado quando o app está encerrado**
 
-Se o app inicializa por código (Flutter, React Native), confirme a
-`br.com.dito.API_KEY` no manifest mesclado. Ver o aviso em
-[Configure o AndroidManifest.xml](#1-configure-o-androidmanifestxml). Sintoma
-característico: o toque no **botão** funciona e o toque no **corpo** não.
+Se o app inicializa por código (Flutter, React Native), confirme que ele rodou o
+`Dito.init(context, apiKey, apiSecret)` pelo menos uma vez desde a instalação, ou declare
+a `br.com.dito.API_KEY` no manifest mesclado. Ver o aviso em
+[Configure o AndroidManifest.xml](#1-configure-o-androidmanifestxml).
 
 ### Inspecionar o payload que chegou
 

@@ -190,7 +190,7 @@ Pisos que a SDK exige, e que reprovam **build**, não só funcionalidade:
 
 | Plataforma | Piso | O que acontece abaixo dele |
 | --- | --- | --- |
-| Android | API 25 (26 via Flutter) | `minSdk` menor não resolve a dependência |
+| Android | API 26 (SDK nativa, Flutter e React Native) | `minSdk` menor não resolve a dependência |
 | iOS | iOS 16, Xcode 15.3, Swift 5.10 | a SDK usa `nonisolated(unsafe)`; em Xcode 14 **não compila** |
 | Flutter | Flutter 3.24, Dart 3.10.7 | falha no `pub get`/análise |
 | React Native | RN 0.72, React 18, Node 16 | falha no autolinking |
