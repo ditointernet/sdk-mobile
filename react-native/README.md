@@ -76,6 +76,100 @@ O plugin depende do artefato `br.com.dito:ditosdk` publicado no Maven Central, c
 
 Para configurar credenciais e push, siga o [Android README](../android/README.md).
 
+A credencial gravada pelo `initialize`, o `userId`, o `logId` e o `notificationName` no clique e o `silent` do `DitoNotificationHandler` precisam de uma SDK Android posterior à 3.8.0, a versão que a bridge fixa hoje. Até ela sair, teste com a SDK local (seção abaixo).
+
+Quando o push chega ou é tocado com o app fechado, o Android abre um processo novo em que o JavaScript ainda não rodou. Nesse processo a SDK nativa usa a credencial do `AndroidManifest.xml`, se houver, e senão a do último `DitoSdk.initialize()`, que ela grava localmente (a chave e, com `apiSecret`, só o hash SHA1 do secret). Por isso declarar a credencial no manifesto é opcional; sem ela, o push com app fechado só é registrado depois que o app rodou o `initialize` pelo menos uma vez nesta instalação (ver [Configure o AndroidManifest.xml](../android/README.md#1-configure-o-androidmanifestxml)). Se declarar, use a mesma credencial passada ao `initialize`, porque o manifesto tem prioridade. Com a chave móvel, declare só a `API_KEY`, sem a `API_SECRET`:
+
+```xml
+<application>
+    <meta-data
+        android:name="br.com.dito.API_KEY"
+        android:value="your-mobile-key" />
+</application>
+```
+
+Com `apiKey` + `apiSecret` (modo antigo), acrescente também `br.com.dito.API_SECRET` com o secret.
+
+##### Expo com CNG (`expo prebuild`)
+
+A SDK ainda não traz config plugin. Em projetos Expo com CNG, `android/` é gerado a cada `prebuild`, então o serviço de push e o manifesto (ver [Android](#android-1), logo após Tratamento de Erros) e o `MainApplication` (ver [O clique que abriu o app](#o-clique-que-abriu-o-app)) precisam de um config plugin do próprio app, senão somem no próximo `prebuild --clean`. Exemplo com `@react-native-firebase/messaging`, com o serviço Kotlin versionado em `plugins/with-dito-sdk/MyFirebaseMessagingService.kt`:
+
+```javascript
+// plugins/with-dito-sdk/index.js
+const { AndroidConfig, withAndroidManifest, withDangerousMod, withMainApplication } = require('expo/config-plugins');
+const fs = require('fs');
+const path = require('path');
+
+const RN_FIREBASE_SERVICE = 'io.invertase.firebase.messaging.ReactNativeFirebaseMessagingService';
+const DITO_SERVICE = '.MyFirebaseMessagingService';
+
+const withDitoManifest = (config) =>
+  withAndroidManifest(config, (manifestConfig) => {
+    const manifest = AndroidConfig.Manifest.ensureToolsAvailable(manifestConfig.modResults);
+    const application = AndroidConfig.Manifest.getMainApplicationOrThrow(manifest);
+
+    application.service = [
+      ...(application.service ?? []).filter((service) => ![RN_FIREBASE_SERVICE, DITO_SERVICE].includes(service.$['android:name'])),
+      { $: { 'android:name': RN_FIREBASE_SERVICE, 'tools:node': 'remove' } },
+      {
+        $: { 'android:name': DITO_SERVICE, 'android:exported': 'false' },
+        'intent-filter': [{ action: [{ $: { 'android:name': 'com.google.firebase.MESSAGING_EVENT' } }] }],
+      },
+    ];
+
+    manifestConfig.modResults = manifest;
+    return manifestConfig;
+  });
+
+const withDitoMainApplication = (config) =>
+  withMainApplication(config, (mainApplicationConfig) => {
+    let contents = mainApplicationConfig.modResults.contents;
+
+    if (!contents.includes('installNotificationClickListener')) {
+      contents = contents
+        .replace(/^(import com\.facebook\.react\.PackageList)/m, 'import br.com.dito.DitoSdkModule\n$1')
+        .replace(/(ApplicationLifecycleDispatcher\.onApplicationCreate\(this\))/, '$1\n    DitoSdkModule.installNotificationClickListener(this)');
+    }
+
+    mainApplicationConfig.modResults.contents = contents;
+    return mainApplicationConfig;
+  });
+
+const withDitoService = (config) =>
+  withDangerousMod(config, [
+    'android',
+    async (dangerousConfig) => {
+      const androidPackage = AndroidConfig.Package.getPackage(dangerousConfig);
+      const { platformProjectRoot, projectRoot } = dangerousConfig.modRequest;
+      const directory = path.join(platformProjectRoot, 'app/src/main/java', ...androidPackage.split('.'));
+      const source = await fs.promises.readFile(path.join(projectRoot, 'plugins/with-dito-sdk/MyFirebaseMessagingService.kt'), 'utf8');
+
+      await fs.promises.mkdir(directory, { recursive: true });
+      await fs.promises.writeFile(path.join(directory, 'MyFirebaseMessagingService.kt'), source.replace(/^package .*$/m, `package ${androidPackage}`));
+
+      return dangerousConfig;
+    },
+  ]);
+
+module.exports = (config) => withDitoService(withDitoMainApplication(withDitoManifest(config)));
+```
+
+Registre o plugin em `app.json` (ou `app.config.js`) e gere de novo o projeto nativo:
+
+```json
+{
+  "expo": {
+    "plugins": ["@react-native-firebase/app", "@react-native-firebase/messaging", "./plugins/with-dito-sdk"]
+  }
+}
+```
+
+```bash
+npx expo prebuild --platform android --clean
+```
+
+O plugin precisa ser em JavaScript (CommonJS): o Expo não transpila TypeScript de plugin referenciado por caminho. Se declarar a credencial no manifesto, acrescente o `meta-data` de `br.com.dito.API_KEY` no mesmo `withAndroidManifest`. O `minSdkVersion` 26 entra pelo `expo-build-properties` (`"android": { "minSdkVersion": 26 }`).
+
 ##### Testar com a SDK Android local (antes de um release)
 
 1. `cd android && VERSION_NAME=3.8.1-local ./gradlew :dito-sdk:publishReleasePublicationToMavenLocal`
@@ -110,22 +204,28 @@ try {
 ```typescript
 static async initialize(options: {
   apiKey: string;
-  apiSecret: string;
+  apiSecret?: string;
 }): Promise<void>
 ```
 
 **Parâmetros**:
 | Nome | Tipo | Obrigatório | Descrição |
 |------|------|-------------|-----------|
-| apiKey | string | Sim | Chave API fornecida pela Dito |
-| apiSecret | string | Sim | Segredo API fornecido pela Dito |
+| apiKey | string | Sim | Chave API fornecida pela Dito ou, sem `apiSecret`, a chave móvel (X-Api-Key) |
+| apiSecret | string | Não | Segredo API fornecido pela Dito; omita para usar a chave móvel (só Android, por enquanto) |
 
 **Retorno**: `Promise<void>`
 
 **Possíveis Erros**:
-- `DitoError` com código `INVALID_PARAMETERS`: Se `apiKey` ou `apiSecret` forem null ou vazios
+- `DitoError` com código `INVALID_PARAMETERS`: Se `apiKey` for null ou vazio, ou se `apiSecret` for informado vazio
 - `DitoError` com código `INITIALIZATION_FAILED`: Se a inicialização falhar
 - `DitoError` com código `INVALID_CREDENTIALS`: Se as credenciais forem inválidas
+
+Sem `apiSecret`, a SDK Android usa a autenticação por chave móvel (`X-Api-Key`) com o bundle id do app, o mesmo modo do manifesto só com `API_KEY`. No iOS a bridge ainda exige `apiSecret`. Com `apiSecret`, o comportamento é o de sempre (`apiKey` + assinatura SHA1 do secret).
+
+```typescript
+await DitoSdk.initialize({ apiKey: 'sua-chave-movel' });
+```
 
 **Exemplo**:
 ```typescript
@@ -301,6 +401,7 @@ if (token) {
 
 **Notas**:
 - Use este método quando o usuário fizer logout ou desabilitar notificações
+- A Promise resolve sem esperar o envio, nas duas plataformas; falha de rede não rejeita. No Android, um unregister que falha por rede não é reenviado; no iOS, entra na fila de retry
 
 ## 🔔 Push Notifications
 
@@ -417,7 +518,7 @@ class MainApplication : Application(), ReactApplication {
 |---|---|---|
 | `deeplink` | `string` | destino já resolvido para esta interação |
 | `notificationId`, `reference` | `string` | ids da notificação |
-| `logId`, `notificationName`, `userId` | `string` | vazios quando o clique nasce na notificação nativa — o `PendingIntent` não transporta esses campos |
+| `logId`, `notificationName`, `userId` | `string` | vazios só quando o push não traz `log_id`, `notification_name` ou `user_id` |
 | `actionId`, `actionLabel` | `string` | vazios num toque no corpo |
 | `customData` | `Record<string, string>` | custom data da campanha |
 
@@ -483,7 +584,9 @@ try {
 
 ### Android
 
-No seu `FirebaseMessagingService`, chame o método estático para interceptar notificações:
+No seu `FirebaseMessagingService`, chame o método estático para interceptar notificações. O Android entrega o push a um único serviço com `com.google.firebase.MESSAGING_EVENT`, então o app deve ter só um.
+
+O `DitoSdkModule.handleNotification` só registra a leitura de um push cujo payload vem aninhado na chave `data` e só inicializa a SDK pela chave do manifesto; ele não exibe a notificação. Para exibir o push e usar a credencial gravada pelo `initialize`, prefira o `DitoNotificationHandler` da SDK Android, como no exemplo com `@react-native-firebase/messaging` mais abaixo.
 
 ```kotlin
 import br.com.dito.DitoSdkModule
@@ -502,6 +605,44 @@ class MyFirebaseMessagingService : FirebaseMessagingService() {
         // ...
     }
 }
+```
+
+Se o app usa `@react-native-firebase/messaging`, a biblioteca já declara o próprio serviço. Nesse caso, estenda `ReactNativeFirebaseMessagingService` em vez de `FirebaseMessagingService` e registre a sua classe no manifesto removendo a da biblioteca (`tools:node="remove"`). O `onMessageReceived` do serviço da biblioteca não faz nada (as mensagens chegam ao JavaScript por um receiver próprio dela); estender serve para manter o `onNewToken`, que avisa o JavaScript quando o token muda. Como esse receiver também entrega ao JavaScript os pushes da Dito, o `onMessage` do app deve ignorar os que têm `data.channel === "DITO"`:
+
+```kotlin
+import br.com.dito.ditosdk.notification.DitoNotificationHandler
+import com.google.firebase.messaging.RemoteMessage
+import io.invertase.firebase.messaging.ReactNativeFirebaseMessagingService
+
+class MyFirebaseMessagingService : ReactNativeFirebaseMessagingService() {
+    private val ditoHandler by lazy { DitoNotificationHandler(applicationContext) }
+
+    override fun onMessageReceived(remoteMessage: RemoteMessage) {
+        if (ditoHandler.canHandle(remoteMessage)) {
+            ditoHandler.handleNotification(remoteMessage)
+            return
+        }
+        super.onMessageReceived(remoteMessage)
+    }
+
+    override fun onNewToken(token: String) {
+        super.onNewToken(token)
+        ditoHandler.handleNewToken(token)
+    }
+}
+```
+
+```xml
+<service
+    android:name="io.invertase.firebase.messaging.ReactNativeFirebaseMessagingService"
+    tools:node="remove" />
+<service
+    android:name=".MyFirebaseMessagingService"
+    android:exported="false">
+    <intent-filter>
+        <action android:name="com.google.firebase.MESSAGING_EVENT" />
+    </intent-filter>
+</service>
 ```
 
 ### iOS
@@ -546,7 +687,7 @@ extension AppDelegate: UNUserNotificationCenterDelegate {
 }
 ```
 
-**Importante**: As notificações são processadas apenas se o campo `channel` nos dados da notificação for igual a `"Dito"`. Caso contrário, os métodos retornam `false` e a notificação deve ser processada normalmente pelo app.
+**Importante**: As notificações são processadas apenas se o campo `channel` nos dados da notificação for `"DITO"`. No Android, o `DitoSdkModule.handleNotification` aceita qualquer caixa; o `DitoNotificationHandler.canHandle` só aceita `"DITO"` exato. Caso contrário, os métodos retornam `false` e a notificação deve ser processada normalmente pelo app.
 
 ## 💡 Exemplos Completos
 
@@ -610,18 +751,17 @@ export default function App() {
 
 ## Troubleshooting
 
-### Erro: "Dito SDK requires API_KEY and API_SECRET to be configured in AndroidManifest.xml"
+### Push não aparece ou clique não é registrado com o app fechado (Android)
 
-**Solução**: Adicione as credenciais no `AndroidManifest.xml` do seu app:
+**Solução**: o processo aberto pelo push não passa pelo `DitoSdk.initialize()` do JavaScript; a SDK nativa usa a credencial do manifesto ou, sem ela, a gravada no último `initialize`. Confirme que o app rodou o `initialize` pelo menos uma vez desde a instalação, ou adicione as credenciais no `AndroidManifest.xml` do seu app, com a mesma credencial usada no `initialize` (com a chave móvel, só a `API_KEY`):
 
 ```xml
 <meta-data
     android:name="br.com.dito.API_KEY"
-    android:value="your-api-key" />
-<meta-data
-    android:name="br.com.dito.API_SECRET"
-    android:value="your-api-secret" />
+    android:value="your-mobile-key" />
 ```
+
+Com `apiKey` + `apiSecret` (modo antigo), acrescente também `br.com.dito.API_SECRET` com o secret.
 
 ### Erro: "Dito SDK is not initialized"
 
@@ -638,9 +778,10 @@ await DitoSdk.initialize({
 
 **Solução**:
 1. Verifique se o método estático está sendo chamado corretamente no código nativo
-2. Confirme que o campo `channel` na notificação é igual a `"Dito"`
-3. No Android, certifique-se de que o `FirebaseMessagingService` está configurado
-4. No iOS, verifique se o `UNUserNotificationCenterDelegate` está implementado
+2. Confirme que o campo `channel` na notificação é `"DITO"`
+3. Confirme que só um serviço do app recebe `com.google.firebase.MESSAGING_EVENT` (ver seção Android de push)
+4. No Android, certifique-se de que o `FirebaseMessagingService` está configurado
+5. No iOS, verifique se o `UNUserNotificationCenterDelegate` está implementado
 
 ### Erro: "Invalid email format"
 
