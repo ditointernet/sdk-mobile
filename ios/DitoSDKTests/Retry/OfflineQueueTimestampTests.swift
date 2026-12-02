@@ -660,8 +660,9 @@ final class OfflineQueueTimestampTests: XCTestCase {
             "log_id": "log-queue-ts-click",
             "notification_name": "queue-ts-click",
         ])
-        let after = Date()
+        // notificationClick(userInfo:) hops to the main queue before stamping the tap; read `after` once the row exists.
         await waitUntil { self.clickQueue().count == 1 }
+        let after = Date()
 
         let row = try XCTUnwrap(clickQueue().first)
         let saved = try XCTUnwrap(row.json?.convertToObject(type: DitoNotificationOpenRequest.self))
