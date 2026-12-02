@@ -18,7 +18,7 @@ apply plugin: 'com.android.library'
 apply plugin: 'kotlin-android'
 
 def useLocalDitoAndroidSdk = new File(projectDir, '.use_local_dito_android_sdk').exists()
-def ditoAndroidSdkVersion = System.getenv("DITO_ANDROID_SDK_VERSION") ?: "3.8.0"
+def ditoAndroidSdkVersion = System.getenv("DITO_ANDROID_SDK_VERSION") ?: "3.9.0"
 
 // O app resolve as dependências transitivas desta lib com os repositórios dele, não com os daqui;
 // exclusiveContent impede que o ditosdk do Central ganhe do local pela ordem dos repositórios.
