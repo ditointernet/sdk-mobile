@@ -49,11 +49,8 @@ class EventTest {
     }
 
     @Test
-    fun `Event should have createdAt set automatically`() {
-        val event = Event("purchase")
-
-        assertThat(event.createdAt).isNotNull()
-        assertThat(event.createdAt).isNotEmpty()
+    fun `Event createdAt should be null by default, filled with the track time by the SDK`() {
+        assertThat(Event("purchase").createdAt).isNull()
     }
 
     @Test
