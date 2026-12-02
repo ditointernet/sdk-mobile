@@ -1,3 +1,7 @@
+### Outros
+
+- chore(release): android 3.9.0 (9ef8213)
+
 ### Funcionalidades
 
 - feat: rich mobile push, consolidado e validado em dispositivo (E3–E7) (#29) (b23d2ee)
