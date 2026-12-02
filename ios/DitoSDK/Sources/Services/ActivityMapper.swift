@@ -94,7 +94,8 @@ struct ActivityMapper {
             identifier: req.data.identifier,
             data: req.data.clickCustomData,
             logId: req.data.logId,
-            notificationName: req.data.notificationName
+            notificationName: req.data.notificationName,
+            clickedAt: req.clickedAt
         )
     }
 
@@ -103,14 +104,16 @@ struct ActivityMapper {
         identifier: String,
         data: [String: String] = [:],
         logId: String = "",
-        notificationName: String = ""
+        notificationName: String = "",
+        clickedAt: String? = nil
     ) -> Mobileingest_V1_Activity {
         buildPushClickActivity(
             notificationId: notificationId,
             identifier: identifier,
             data: data,
             logId: logId,
-            notificationName: notificationName
+            notificationName: notificationName,
+            clickedAt: clickedAt
         )
     }
 
@@ -164,7 +167,8 @@ struct ActivityMapper {
         identifier: String,
         data: [String: String],
         logId: String,
-        notificationName: String
+        notificationName: String,
+        clickedAt: String?
     ) -> Mobileingest_V1_Activity {
         var click = Mobileingest_V1_Activity.TrackPushClickActivity()
         click.notification = notificationInfo(
@@ -178,7 +182,8 @@ struct ActivityMapper {
         activity.id = UUID().uuidString
         activity.type = .activityTrack
         activity.trackPushClick = click
-        activity.timestamp = nowTimestamp()
+        // Tap time, also when the click is resent from the offline queue.
+        activity.timestamp = eventTimestamp(clickedAt)
         return activity
     }
 

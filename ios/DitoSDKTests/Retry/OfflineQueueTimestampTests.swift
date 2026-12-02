@@ -607,6 +607,92 @@ final class OfflineQueueTimestampTests: XCTestCase {
         XCTAssertLessThanOrEqual(timestamp, Date())
     }
 
+    // MARK: - click-notification
+
+    private func clickQueue() -> [DitoNotificationReadRow] {
+        DitoNotificationOffline().getNotificationRead
+    }
+
+    private func clickTimestamps(_ requests: [Mobileingest_V1_Request]) -> [Date] {
+        trackActivities(requests).compactMap { activity in
+            guard let oneOf = activity.activity, case .trackPushClick = oneOf else { return nil }
+            return activity.timestamp.date
+        }
+    }
+
+    private func clickRequest(clickedAt: String?) -> DitoNotificationOpenRequest {
+        DitoNotificationOpenRequest(
+            platformAppKey: Dito.appKey,
+            sha1Signature: Dito.signature,
+            data: DitoDataNotification(from: [
+                "user_id": "uid-queue-ts-click",
+                "notification": "notif-queue-ts-click",
+                "log_id": "log-queue-ts-click",
+                "notification_name": "queue-ts-click",
+            ]),
+            clickedAt: clickedAt
+        )
+    }
+
+    func testMapper_clickWithClickedAt_usesTapTime() {
+        let tap = Date(timeIntervalSince1970: 1_700_000_000)
+        let activity = ActivityMapper().mapFromNotificationOpen(clickRequest(clickedAt: tap.formatToISO))
+        XCTAssertEqual(activity.timestamp.seconds, 1_700_000_000)
+    }
+
+    func testClickRequest_clickedAtSurvivesQueueJson() throws {
+        let tap = Date(timeIntervalSince1970: 1_700_000_000)
+        let json = try XCTUnwrap(clickRequest(clickedAt: tap.formatToISO).toString)
+        let decoded = try XCTUnwrap(json.convertToObject(type: DitoNotificationOpenRequest.self))
+        XCTAssertEqual(decoded.clickedAt, tap.formatToISO)
+    }
+
+    func testFailedClick_isResentWithTapTime() async throws {
+        let failing = MockMobileIngestClient()
+        failing.shouldSucceed = false
+        DitoNotification.testMobileIngestClient = failing
+        addTeardownBlock { DitoNotification.testMobileIngestClient = nil }
+
+        let before = floorToSecond(Date())
+        _ = Dito.notificationClick(userInfo: [
+            "notification": "notif-queue-ts-click",
+            "user_id": "uid-queue-ts-click",
+            "log_id": "log-queue-ts-click",
+            "notification_name": "queue-ts-click",
+        ])
+        let after = Date()
+        await waitUntil { self.clickQueue().count == 1 }
+
+        let row = try XCTUnwrap(clickQueue().first)
+        let saved = try XCTUnwrap(row.json?.convertToObject(type: DitoNotificationOpenRequest.self))
+        XCTAssertNotNil(saved.clickedAt)
+
+        // Resending later than a second after the tap is what tells tap time from resend time.
+        try await Task.sleep(nanoseconds: 1_500_000_000)
+        let mock = MockMobileIngestClient()
+        await DitoRetry(client: mock).runLoadOffline()
+
+        XCTAssertTrue(clickQueue().isEmpty)
+        let timestamp = try XCTUnwrap(clickTimestamps(mock.allActivityRequests).first)
+        XCTAssertGreaterThanOrEqual(timestamp, before)
+        XCTAssertLessThanOrEqual(timestamp, after)
+    }
+
+    func testLegacyClickRowWithoutClickedAt_isSentWithSendTime() async throws {
+        DitoNotificationOffline().notificationRead(clickRequest(clickedAt: nil))
+        let row = try XCTUnwrap(clickQueue().first)
+        let legacy = try XCTUnwrap(row.json?.convertToObject(type: DitoNotificationOpenRequest.self))
+        XCTAssertNil(legacy.clickedAt)
+
+        let mock = MockMobileIngestClient()
+        let sendStart = floorToSecond(Date())
+        await DitoRetry(client: mock).runLoadOffline()
+
+        let timestamp = try XCTUnwrap(clickTimestamps(mock.allActivityRequests).first)
+        XCTAssertGreaterThanOrEqual(timestamp, sendStart)
+        XCTAssertLessThanOrEqual(timestamp, Date())
+    }
+
     // MARK: - Foreground
 
     private func drainMainQueue() async {

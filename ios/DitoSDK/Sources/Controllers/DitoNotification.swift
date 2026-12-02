@@ -207,13 +207,15 @@ class DitoNotification {
 
         guard !notificationId.isEmpty else { return }
 
+        let clickedAt = Date().formatToISO
         Task {
             await processNotificationClick(
                 notificationId: notificationId,
                 identifier: identifier,
                 data: data,
                 logId: logId,
-                notificationName: notificationName
+                notificationName: notificationName,
+                clickedAt: clickedAt
             )
         }
     }
@@ -223,7 +225,8 @@ class DitoNotification {
         identifier: String,
         data: [String: String],
         logId: String,
-        notificationName: String
+        notificationName: String,
+        clickedAt: String?
     ) async {
         guard !identifier.isEmpty else {
             DitoLogger.warning("⚠️ [NOTIFICATION CLICK] identifier vazio; operação cancelada")
@@ -234,7 +237,8 @@ class DitoNotification {
             identifier: identifier,
             data: data,
             logId: logId,
-            notificationName: notificationName
+            notificationName: notificationName,
+            clickedAt: clickedAt
         )
         do {
             try await client.activity(mapper.buildRequest(userId: identifier, activities: [activity]))
@@ -263,7 +267,7 @@ class DitoNotification {
                 actionId: actionId,
                 actionLabel: actionLabel
             )
-            let openRequest = makeNotificationRequest(data: notificationData)
+            let openRequest = makeNotificationRequest(data: notificationData, clickedAt: clickedAt)
             Task {
                 self.notificationOffline.notificationRead(openRequest)
             }
@@ -278,11 +282,12 @@ class DitoNotification {
         )
     }
 
-    private func makeNotificationRequest(data: DitoDataNotification) -> DitoNotificationOpenRequest {
+    private func makeNotificationRequest(data: DitoDataNotification, clickedAt: String?) -> DitoNotificationOpenRequest {
         DitoNotificationOpenRequest(
             platformAppKey: Dito.appKey.isEmpty ? Dito.apiKey : Dito.appKey,
             sha1Signature: Dito.signature,
-            data: data
+            data: data,
+            clickedAt: clickedAt
         )
     }
 }

@@ -6,16 +6,20 @@ struct DitoNotificationOpenRequest: Codable {
   let sha1Signature: String
   let data: DitoDataNotification
   let channelType: String = "mobile"
+  /// ISO time of the tap, so a queued click is resent with it. Rows saved before this field fall back to send time.
+  let clickedAt: String?
 
   init(
     platformAppKey: String,
     sha1Signature: String,
-    data: DitoDataNotification
+    data: DitoDataNotification,
+    clickedAt: String? = nil
   ) {
 
     self.platformAppKey = platformAppKey
     self.sha1Signature = sha1Signature
     self.data = data
+    self.clickedAt = clickedAt
   }
 
   enum CodingKeys: String, CodingKey {
@@ -23,6 +27,7 @@ struct DitoNotificationOpenRequest: Codable {
     case sha1Signature = "sha1_signature"
     case data
     case channelType = "channel_type"
+    case clickedAt = "clicked_at"
   }
 
   public func encode(to encoder: Encoder) throws {
@@ -31,5 +36,6 @@ struct DitoNotificationOpenRequest: Codable {
     try container.encode(sha1Signature, forKey: .sha1Signature)
     try container.encode(data, forKey: .data)
     try container.encode(channelType, forKey: .channelType)
+    try container.encodeIfPresent(clickedAt, forKey: .clickedAt)
   }
 }
