@@ -71,4 +71,6 @@ Trocar a chave entre versões do app (outra `API_KEY`, ou a migração de `API_K
 - o usuário gravado com a chave anterior não é carregado: os eventos saem anônimos até o app chamar `identify` de novo;
 - os eventos que ficaram na fila com a chave anterior são enviados com ela, e não com a nova.
 
+A chave do `Dito.init` em código fica gravada no aparelho (a secret só como hash), para o processo aberto por um push com o app fechado. `Dito.clearStoredCredential(context)` apaga essa chave. Um `Dito.init` em código com chave diferente da gravada também zera o token e o identify confirmados: o próximo `identify` reenvia o token na marca nova. A troca só da chave do `AndroidManifest` não passa por esse zeramento.
+
 Para quem atualiza a partir desta versão, a fila e o identify gravados antes dela contam como da chave em uso.
