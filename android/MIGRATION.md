@@ -64,12 +64,12 @@ Quem lia `event.createdAt` logo após criar o `Event` passa a ver `null`.
 
 ## Fila offline e identify separados por chave
 
-A fila offline e o identify guardado passam a registrar com qual chave foram gravados (a do `AndroidManifest` ou a do `Dito.init` em código). Usar a mesma chave nos dois lugares continua funcionando como antes.
+A partir da 3.10.0, a fila offline e o identify guardado passam a registrar com qual chave foram gravados (a do `AndroidManifest` ou a do `Dito.init` em código). Usar a mesma chave nos dois lugares continua funcionando como antes.
 
 Trocar a chave entre versões do app (outra `API_KEY`, ou a migração de `API_KEY` + `API_SECRET` para X-Api-Key) passa a ser tratado como troca de marca:
 
 - o usuário gravado com a chave anterior não é carregado: os eventos saem anônimos até o app chamar `identify` de novo;
-- os eventos que ficaram na fila com a chave anterior são enviados com ela, e não com a nova. Se a chave anterior era do modo `API_KEY` + `API_SECRET`, eles esperam essa chave voltar a ser a ativa e são descartados depois de 30 dias. O identify pendente dessa chave espera até o próximo `identify`, que o substitui.
+- os eventos que ficaram na fila com a chave anterior são enviados com ela, e não com a nova. Os de usuário ainda sem identify aceito, e todos os de uma chave do modo `API_KEY` + `API_SECRET`, esperam essa chave voltar a ser a ativa e são descartados 30 dias depois de entrar na fila. O identify pendente dessa chave espera até o próximo `identify`, que o substitui.
 
 No modo X-Api-Key (sem secret), a chave do `Dito.init` em código fica gravada no aparelho, para o processo aberto por um push com o app fechado. Ela é pública e fica sem criptografia de propósito. No modo `API_KEY` + `API_SECRET` em código, nada que autentique vai para o disco: a credencial fica só em memória, como antes, e o aparelho guarda só uma impressão digital da secret (SHA1 do hash), que serve para reconhecer a troca de marca e não autentica. Nesse modo, com o app fechado, o push só inicializa a SDK com a chave no `AndroidManifest`. Sem ela, o recebimento e o clique desse push não geram evento, mas o deeplink do clique continua funcionando.
 
@@ -92,6 +92,6 @@ A chave gravada fica nas SharedPreferences `br.com.dito.ditosdk.credential`. Par
 </full-backup-content>
 ```
 
-`Dito.clearStoredCredential(context)` apaga a credencial gravada. Um `Dito.init` em código com chave diferente da gravada também zera o token e o identify confirmados: o próximo `identify` reenvia o token na marca nova. A troca só da chave do `AndroidManifest` não passa por esse zeramento.
+`Dito.clearStoredCredential(context)` apaga a credencial gravada e esquece o usuário e o token confirmados. A SDK já inicializada continua com a credencial em uso; sem chave no `AndroidManifest`, o push com o app fechado deixa de inicializar a SDK. Um `Dito.init` em código com chave diferente da gravada também zera o token e o identify confirmados: o próximo `identify` reenvia o token na marca nova. A troca só da chave do `AndroidManifest` não passa por esse zeramento. Nem o `logout` nem a troca de chave descadastram o token: para trocar de marca, chame `Dito.unregisterDevice(token)` antes, com a marca anterior ainda inicializada.
 
-Para quem atualiza a partir desta versão, a fila e o identify gravados antes dela contam como da chave em uso.
+Para quem atualiza para a 3.10.0, a fila e o identify gravados antes dela contam como da chave em uso.
