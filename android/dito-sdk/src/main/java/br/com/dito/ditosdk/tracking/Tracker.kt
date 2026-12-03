@@ -48,6 +48,9 @@ internal class Tracker(
     private var loggedOut = false
     private var logouts = 0
 
+    // Fechado na troca de credencial: o que ainda estiver em voo não grava estado da marca anterior.
+    private var closed = false
+
     // Cada identify()/logout() é uma geração: só a mais nova grava o identify no disco.
     private var generation = 0
 
@@ -79,6 +82,7 @@ internal class Tracker(
     }
 
     fun close() {
+        synchronized(idLock) { closed = true }
         connectivityTrigger?.close()
         trackerRetry?.close()
         scope.cancel()
@@ -94,7 +98,7 @@ internal class Tracker(
             if (id == null && !loggedOut) id = stored.id
             // Identify já enviado no disco (inclusive de quem atualiza da 3.8.0): o backend conhece o usuário.
             // Vale também com um identify() do mesmo usuário feito antes deste carregamento.
-            if (stored.send && !loggedOut && id == stored.id && anonymousState.identifiedUserId == null) {
+            if (stored.send && !closed && !loggedOut && id == stored.id && anonymousState.identifiedUserId == null) {
                 anonymousState.identifiedUserId = stored.id
             }
         }
@@ -261,7 +265,7 @@ internal class Tracker(
 
     // Só se ainda é o usuário atual: um identify() de outro ou um logout() no meio do request vale mais.
     private fun markIdentified(userId: String) = synchronized(idLock) {
-        if (id == userId) anonymousState.identifiedUserId = userId
+        if (!closed && id == userId) anonymousState.identifiedUserId = userId
     }
 
     // user_id "" vai com o device_id: é por ele que o backend resolve o usuário.
@@ -275,7 +279,7 @@ internal class Tracker(
             val withIdentify = anonymousState.identifyMark != mark
             val all = if (withIdentify) listOf(mapper.mapAnonymousIdentify()) + activities else activities
             client.activity(mapper.buildRequest("", all, token))
-            if (withIdentify) anonymousState.identifyMark = mark
+            if (withIdentify) synchronized(idLock) { if (!closed) anonymousState.identifyMark = mark }
         }
     }
 
@@ -288,7 +292,7 @@ internal class Tracker(
         // Um unregisterToken() ou logout() concorrente não pode ser desfeito pela confirmação.
         tokenState.withLock {
             synchronized(idLock) {
-                if (logouts == session && id == userId && anonymousState.lastToken == token) {
+                if (!closed && logouts == session && id == userId && anonymousState.lastToken == token) {
                     anonymousState.setConfirmed(userId, token)
                 }
             }

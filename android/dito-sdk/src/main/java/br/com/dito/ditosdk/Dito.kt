@@ -229,6 +229,8 @@ object Dito {
     private fun forgetUserOfPreviousCredential(context: Context, credential: StoredCredential) {
         val previous = DitoCredentialStore.load(context) ?: return
         if (previous == credential) return
+        // Fechado antes: um cadastro da marca anterior ainda em voo não grava por cima do que foi zerado.
+        if (::tracker.isInitialized) tracker.close()
         forgetConfirmedUser(context)
     }
 
