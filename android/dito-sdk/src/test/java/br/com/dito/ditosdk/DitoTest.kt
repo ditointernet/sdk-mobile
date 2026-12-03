@@ -258,6 +258,16 @@ class DitoTest {
     }
 
     @Test
+    fun `init in code without a key keeps the stored credential`() {
+        DitoCredentialStore.save(context, StoredCredential("stored-key", "stored-hash"))
+
+        assertFailsWith<RuntimeException> { Dito.init(context, "") }
+        assertFailsWith<RuntimeException> { Dito.init(context, "", "secret") }
+
+        assertThat(DitoCredentialStore.load(context)).isEqualTo(StoredCredential("stored-key", "stored-hash"))
+    }
+
+    @Test
     fun `background init prefers the manifest credential over the stored one`() {
         DitoCredentialStore.save(context, StoredCredential("stored-key", ""))
 

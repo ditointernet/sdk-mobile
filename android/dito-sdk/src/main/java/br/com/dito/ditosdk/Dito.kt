@@ -154,6 +154,8 @@ object Dito {
     fun init(context: Context?, apiKey: String, apiSecret: String = "", options: Options? = null) {
         applyOptions(options)
         if (context == null) throw RuntimeException("Context is not available")
+        // Antes de gravar: chave vazia não pode apagar a credencial que já estava no aparelho.
+        if (apiKey.isEmpty()) throw RuntimeException("API_KEY é obrigatório.")
         this.applicationContext = context.applicationContext
         val hibridMode = resolveHibridMode(context)
         val hashedSecret = if (apiSecret.isEmpty()) "" else DitoSDKUtils.SHA1(apiSecret)
