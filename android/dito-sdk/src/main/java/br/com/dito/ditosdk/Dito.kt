@@ -191,13 +191,14 @@ object Dito {
 
     /**
      * Apaga a credencial que o [init] em código gravou no aparelho e esquece o usuário e o token
-     * confirmados, para o próximo [init] identificar e cadastrar o token de novo. O SDK já
-     * inicializado continua com a credencial em uso; o que muda é o push tocado com o app fechado,
-     * que sem chave no manifest deixa de inicializar o SDK.
+     * confirmados. O SDK já inicializado continua com a credencial em uso; o que muda é o push
+     * tocado com o app fechado, que sem chave no manifest deixa de inicializar o SDK.
      *
      * Trocar de marca exige [unregisterDevice] do token antes, ainda com a marca anterior
-     * inicializada. O [logout] não descadastra o token: sem o [unregisterDevice], o token continua
-     * cadastrado na marca anterior.
+     * inicializada, esperando o callback antes do [init] com a chave nova, que cancela o envio
+     * pendente. O [unregisterDevice] apaga o último token guardado: depois do [identify] na marca
+     * nova, o token só volta com [registerDevice]. O [logout] não descadastra o token: sem o
+     * [unregisterDevice], o token continua cadastrado na marca anterior.
      *
      * @param context Contexto da aplicação Android
      */
