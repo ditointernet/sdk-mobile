@@ -13,7 +13,8 @@ releasable="$(bash "$(dirname "$0")/releasable-commits.sh" "$project_dir" "$tag_
 if [ -z "$releasable" ]; then
   exit 0
 fi
-mapfile -t commits <<<"$releasable"
+commits=()
+while IFS= read -r c; do commits+=("$c"); done <<<"$releasable"
 
 lines="$(git log --no-walk=unsorted --format='%h %s' "${commits[@]}")"
 if [ -z "$lines" ]; then
