@@ -466,6 +466,12 @@ push a única fonte é o `Info.plist`.
 `Info.plist`, mesmo inicializando por código.** Não é redundância — são processos
 diferentes.
 
+Exceção parcial no React Native com a SDK Android 3.10.0 ou posterior: no modo chave
+móvel (`initialize` sem `apiSecret`), o processo novo usa a chave gravada pelo último
+`initialize`. Isso só vale depois do primeiro `initialize` na instalação e não vale no
+modo legado, em que nada que autentique é gravado; por isso a regra continua: chave no
+manifest. Detalhes no [README do React Native](../react-native/README.md#android).
+
 ## 4-C · Android, com a credencial fora do commit
 
 `local.properties` (já em `.gitignore`):
@@ -552,8 +558,10 @@ Guarde e reutilize a instância. O único membro estático é `DitoSdk.onNotific
 
 **React Native**:
 ```typescript
-await DitoSdk.initialize({ apiKey: ..., apiSecret: ... });
+await DitoSdk.initialize({ apiKey: ... });                  // chave móvel
+await DitoSdk.initialize({ apiKey: ..., apiSecret: ... });  // modo legado
 ```
+Use uma das duas, conforme o modo combinado na Q3.
 
 **Android nativo** — `Application.onCreate()`:
 ```kotlin
