@@ -65,11 +65,13 @@ class DitoSdkModule(reactContext: ReactApplicationContext) :
         /**
          * userInfo do clique que está sendo processado neste exato momento.
          *
-         * [NotificationResult] não carrega `log_id`, `notification_name` nem `user_id`, e o
-         * evento em JavaScript expõe os três. Quando o clique entra por
-         * [handleNotificationClick] o mapa completo está em mãos, então ele fica aqui para o
-         * listener completar o evento. `Dito.notificationClick` invoca o listener de forma
-         * síncrona, então não há janela para o valor vazar para outro clique.
+         * O evento em JavaScript expõe `log_id`, `notification_name` e `user_id`, e a bridge
+         * lê os três deste mapa, não do [NotificationResult] (que também os carrega). Quando o
+         * clique entra por [handleNotificationClick] o mapa completo está em mãos, então ele
+         * fica aqui para o listener completar o evento; no clique que nasce na notificação
+         * nativa ele não existe e os três campos chegam vazios ao JavaScript.
+         * `Dito.notificationClick` invoca o listener de forma síncrona, então não há janela
+         * para o valor vazar para outro clique.
          */
         @Volatile
         private var pendingClickUserInfo: Map<String, String>? = null
