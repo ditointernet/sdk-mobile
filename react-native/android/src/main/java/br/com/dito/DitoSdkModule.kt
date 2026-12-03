@@ -101,7 +101,7 @@ class DitoSdkModule(reactContext: ReactApplicationContext) :
             if (!isDitoChannel(message)) {
                 return false
             }
-            ensureInitialized(context)
+            if (!ensureInitialized(context)) return false
             processNotificationData(message.data["data"])
             return true
         }
@@ -126,15 +126,23 @@ class DitoSdkModule(reactContext: ReactApplicationContext) :
         @Volatile
         private var ditoInitialized: Boolean = false
 
-        private fun ensureInitialized(context: Context) {
+        /**
+         * Tenta inicializar a SDK pelo manifest e diz se ela está pronta para uso.
+         *
+         * Sem `API_KEY` no manifest (app que só chama `DitoSdk.initialize` do JavaScript) o
+         * `Dito.init` lança quando o push chega com o app fechado. Quem chama precisa parar
+         * aí: seguir para a SDK acessaria o `tracker` ainda não inicializado e derrubaria o app.
+         */
+        private fun ensureInitialized(context: Context): Boolean {
             installClickDataListener()
-            if (ditoInitialized) return
+            if (ditoInitialized) return true
             try {
                 Dito.init(context, null)
                 ditoInitialized = true
             } catch (e: RuntimeException) {
                 android.util.Log.w("DitoSdkModule", "Dito SDK not initialized: ${e.message}")
             }
+            return ditoInitialized
         }
 
         /**
@@ -220,7 +228,7 @@ class DitoSdkModule(reactContext: ReactApplicationContext) :
             if (!userInfo["channel"].equals("DITO", ignoreCase = true)) {
                 return false
             }
-            ensureInitialized(context)
+            if (!ensureInitialized(context)) return false
             val normalizedUserInfo = normalizeClickUserInfo(userInfo)
             // A sobrecarga de um argumento **não** invoca o `notificationClickDataListener`,
             // então com ela o JavaScript nunca seria avisado. A de dois argumentos invoca — o
