@@ -40,13 +40,13 @@ class DitoSdk {
    * Initializes the Dito SDK with the provided API credentials.
    *
    * This method must be called before using any other SDK methods.
-   * With apiSecret, it configures the SDK with the legacy apiKey and apiSecret pair.
-   * Without apiSecret (Android only for now), apiKey is used as the mobile key (X-Api-Key) together with the app bundle id.
+   * Com apiSecret, configura a SDK com o par legado apiKey e apiSecret.
+   * Sem apiSecret, apiKey vai como chave móvel (X-Api-Key) junto com o bundle id do app.
    *
    * @param options - Configuration options
-   * @param options.apiKey - API key provided by Dito, or the mobile key when apiSecret is omitted (required)
-   * @param options.apiSecret - API secret provided by Dito (optional on Android; omit it to use the mobile key)
-   * @throws {DitoError} Throws error with code INVALID_PARAMETERS if apiKey is null or empty, or if apiSecret is given empty
+   * @param options.apiKey - API key fornecida pela Dito, ou a chave móvel quando apiSecret é omitido (obrigatório)
+   * @param options.apiSecret - API secret fornecido pela Dito (opcional; omita para usar a chave móvel)
+   * @throws {DitoError} Erro com código INVALID_PARAMETERS se apiKey for null ou vazio, ou se apiSecret for informado vazio
    * @throws {DitoError} Throws error with code INITIALIZATION_FAILED or INVALID_CREDENTIALS if SDK fails to initialize
    *
    * @example

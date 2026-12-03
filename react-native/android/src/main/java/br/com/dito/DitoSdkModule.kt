@@ -102,7 +102,7 @@ class DitoSdkModule(reactContext: ReactApplicationContext) :
             if (!isDitoChannel(message)) {
                 return false
             }
-            ensureInitialized(context)
+            if (!ensureInitialized(context)) return false
             processNotificationData(message.data["data"])
             return true
         }
@@ -127,15 +127,25 @@ class DitoSdkModule(reactContext: ReactApplicationContext) :
         @Volatile
         private var ditoInitialized: Boolean = false
 
-        private fun ensureInitialized(context: Context) {
+        /**
+         * Tenta inicializar a SDK e diz se ela está pronta para uso.
+         *
+         * O `Dito.init` usa a `API_KEY` do manifest ou, sem ela, a chave do último
+         * `DitoSdk.initialize` do JavaScript, que fica gravada no aparelho. Ele só lança quando
+         * não há nenhuma das duas, como num push com o app fechado antes do primeiro `initialize`.
+         * Quem chama precisa parar aí: seguir para a SDK acessaria o `tracker` ainda não
+         * inicializado e derrubaria o app.
+         */
+        private fun ensureInitialized(context: Context): Boolean {
             installClickDataListener()
-            if (ditoInitialized) return
+            if (ditoInitialized) return true
             try {
                 Dito.init(context, null)
                 ditoInitialized = true
             } catch (e: RuntimeException) {
                 android.util.Log.w("DitoSdkModule", "Dito SDK not initialized: ${e.message}")
             }
+            return ditoInitialized
         }
 
         /**
@@ -221,7 +231,7 @@ class DitoSdkModule(reactContext: ReactApplicationContext) :
             if (!userInfo["channel"].equals("DITO", ignoreCase = true)) {
                 return false
             }
-            ensureInitialized(context)
+            if (!ensureInitialized(context)) return false
             val normalizedUserInfo = normalizeClickUserInfo(userInfo)
             // A sobrecarga de um argumento **não** invoca o `notificationClickDataListener`,
             // então com ela o JavaScript nunca seria avisado. A de dois argumentos invoca — o
@@ -251,10 +261,10 @@ class DitoSdkModule(reactContext: ReactApplicationContext) :
         }
 
         /**
-         * Builds the click event from the [NotificationResult] and delivers it, or keeps it for later.
+         * Monta o evento a partir do [NotificationResult] e o entrega, ou o guarda.
          *
-         * User, `log_id` and `notification_name` come from the [NotificationResult] itself, both for
-         * a tap on a notification drawn by the SDK and for a click forwarded by [handleNotificationClick].
+         * Usuário, `log_id` e `notification_name` vêm do próprio [NotificationResult], tanto no
+         * toque em notificação desenhada pela SDK quanto no clique repassado por [handleNotificationClick].
          */
         @JvmStatic
         private fun emitNotificationClickEvent(result: NotificationResult) {

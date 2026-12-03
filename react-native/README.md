@@ -211,8 +211,8 @@ static async initialize(options: {
 **Parâmetros**:
 | Nome | Tipo | Obrigatório | Descrição |
 |------|------|-------------|-----------|
-| apiKey | string | Sim | Chave API fornecida pela Dito ou, sem `apiSecret`, a chave móvel (X-Api-Key) |
-| apiSecret | string | Não | Segredo API fornecido pela Dito; omita para usar a chave móvel (só Android, por enquanto) |
+| apiKey | string | Sim | Chave API fornecida pela Dito, ou a chave móvel quando `apiSecret` não é informado |
+| apiSecret | string | Não | Segredo API fornecido pela Dito; sem ele, a SDK inicializa no modo chave móvel |
 
 **Retorno**: `Promise<void>`
 
@@ -238,6 +238,8 @@ try {
   console.error('Failed to initialize:', error.message);
 }
 ```
+
+**Modo chave móvel**: `initialize({ apiKey })` sem `apiSecret` (ou com `apiSecret: undefined`) não dá erro: a `apiKey` vai como chave móvel (`X-Api-Key`) junto com o bundle id do app, no Android e no iOS. No iOS, o initialize só com a chave móvel passa a funcionar a partir desta versão. Atenção: se o seu app monta o `apiSecret` a partir de uma variável de ambiente e ela faltar no build, o initialize entra nesse modo sem avisar. Quem usa o modo legado deve conferir que o `apiSecret` existe antes de chamar o initialize.
 
 **Notas**:
 - Deve ser chamado apenas uma vez durante o ciclo de vida do app
