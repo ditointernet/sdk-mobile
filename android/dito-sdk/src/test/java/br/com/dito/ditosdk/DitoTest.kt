@@ -255,6 +255,16 @@ class DitoTest {
         assertThat(Dito.isInitialized()).isTrue()
     }
 
+    @Test
+    fun `init without the custom http client replaces the tracker built with it`() {
+        Dito.init(manifestContext(apiKey = "key", apiSecret = "secret"), "key", "secret", Options(httpClientBuilder = { }))
+        val tracker = currentTracker()
+
+        Dito.init(manifestContext(apiKey = "key", apiSecret = "secret"), "key", "secret", Options())
+
+        assertThat(currentTracker()).isNotSameInstanceAs(tracker)
+    }
+
     private fun manifestContext(apiKey: String?, apiSecret: String?): Context {
         val mockContext = mockk<Context>(relaxed = true)
         val mockPackageManager = mockk<PackageManager>(relaxed = true)
