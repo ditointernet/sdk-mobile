@@ -453,7 +453,7 @@ class TrackerRetryTest {
         val requests: MutableList<Api.Request>,
     )
 
-    private fun tokenSetup(registerLatency: Long = 0, identifyLatency: Long = 0): TokenSetup {
+    private fun tokenSetup(registerLatency: Long = 0, identifyLatency: Long = 0, pingLatency: Long = 0): TokenSetup {
         Settings.Secure.putString(context.contentResolver, Settings.Secure.ANDROID_ID, "device-1")
         val offline = TrackerOffline(context, useInMemoryDatabase = true, allowMainThreadQueries = true)
         val requests = mutableListOf<Api.Request>()
@@ -461,6 +461,7 @@ class TrackerRetryTest {
             val request = firstArg<Api.Request>()
             if (request.activitiesList.any { it.hasTokenRegister() }) delay(registerLatency)
             if (request.activitiesList.any { it.hasIdentify() }) delay(identifyLatency)
+            if (request.activitiesList.any { it.hasTokenPing() }) delay(pingLatency)
             if (!online) throw IOException("offline")
             requests += request
             Api.Response.getDefaultInstance()
@@ -532,6 +533,69 @@ class TrackerRetryTest {
         assertThat(activities.map { it.hasTokenRegister() to it.hasTokenPing() })
             .containsExactly(true to false, false to true).inOrder()
     }
+
+    private fun tokenActivities(requests: List<Api.Request>): List<String> =
+        requests.flatMap { it.activitiesList }.mapNotNull {
+            when {
+                it.hasTokenRegister() -> "register:${it.tokenRegister.token}"
+                it.hasTokenPing() -> "ping:${it.tokenPing.token}"
+                else -> null
+            }
+        }
+
+    /** Ping de T1 no ar (100 ms), levando o identify pendente do usuário no mesmo request. */
+    private fun TestScope.pingWithPendingIdentify(results: MutableList<Tracker.OperationStatus?>): TokenSetup {
+        val setup = tokenSetup(pingLatency = 100)
+        setup.tracker.registerToken("T1")
+        advanceUntilIdle()
+        setup.offline.identify(Identify("user123"), send = false)
+        setup.tracker.registerToken("T1") { status, _ -> results += status }
+        advanceTimeBy(10)
+        return setup
+    }
+
+    @Test
+    fun `token rotated during a ping that took the pending identify should go out as register`() = testScope.runTest {
+        val results = mutableListOf<Tracker.OperationStatus?>()
+        val setup = pingWithPendingIdentify(results)
+
+        setup.tracker.registerToken("T2") { status, _ -> results += status }
+        advanceUntilIdle()
+
+        assertThat(results).containsExactly(Tracker.OperationStatus.SENT, Tracker.OperationStatus.SENT)
+        assertThat(tokenActivities(setup.requests)).containsExactly("register:T1", "ping:T1", "register:T2").inOrder()
+    }
+
+    @Test
+    fun `logout and identify during a ping that took the pending identify should register the token again`() =
+        testScope.runTest {
+            val results = mutableListOf<Tracker.OperationStatus?>()
+            val setup = pingWithPendingIdentify(results)
+
+            setup.tracker.logout()
+            setup.tracker.identify(Identify("user123")) { status, _ -> results += status }
+            advanceUntilIdle()
+
+            assertThat(results).containsExactly(Tracker.OperationStatus.SENT, Tracker.OperationStatus.SENT)
+            assertThat(tokenActivities(setup.requests)).containsExactly("register:T1", "ping:T1", "register:T1").inOrder()
+        }
+
+    @Test
+    fun `queue should keep draining after a token rotated during a ping that took the pending identify`() =
+        testScope.runTest {
+            val setup = pingWithPendingIdentify(mutableListOf())
+            setup.tracker.registerToken("T2")
+            advanceUntilIdle()
+            setup.retry.uploadEvents()
+            advanceUntilIdle()
+
+            setup.offline.event(Event("depois-do-token"), "act-1", "2026-12-03T10:00:00.000Z", userId = "user123")
+            setup.retry.uploadEvents()
+            advanceUntilIdle()
+
+            assertThat(setup.requests.flatMap { it.activitiesList }.filter { it.hasTrack() }.map { it.id }).containsExactly("act-1")
+            assertThat(setup.offline.getAllEvents().orEmpty()).isEmpty()
+        }
 
     @Test
     fun `checkNotificationRead should resend log id and name with the click`() = testScope.runTest {

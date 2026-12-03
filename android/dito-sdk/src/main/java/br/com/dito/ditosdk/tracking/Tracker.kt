@@ -203,8 +203,10 @@ internal class Tracker(
         val identify = mapper.mapIdentify(mapper.fromIdentifyOff(pending))
         client.activity(mapper.buildRequest(userId, listOf(identify) + activities, token))
         markIdentifySent(pending)
-        // Como no reenvio do identify pela fila; um register neste request já levou o token.
-        if (id == userId && activities.none { it.hasTokenRegister() }) registerLastToken(userId)
+        // Como no reenvio do identify pela fila. Register ou ping neste request vêm do registerFor, que
+        // segura o tokenNetwork (não reentrante); token trocado no meio sai pelo próprio registerToken e
+        // um login no meio, pelo identify().
+        if (id == userId && activities.none { it.hasTokenRegister() || it.hasTokenPing() }) registerLastToken(userId)
     }
 
     /** Espera o identify mais novo chegar ao disco: quem lê o pendente antes disso pode pegar um antigo. */
