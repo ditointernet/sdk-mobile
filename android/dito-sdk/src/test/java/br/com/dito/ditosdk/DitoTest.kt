@@ -192,6 +192,17 @@ class DitoTest {
     }
 
     @Test
+    fun `init in code with the running key but another stored key should not keep the closed tracker`() {
+        val manifest = manifestContextWithStoredKey(apiKey = "key", apiSecret = "secret")
+        Dito.init(manifest, null)
+        val tracker = currentTracker()
+
+        Dito.init(manifest, "key", "secret", null)
+
+        assertThat(currentTracker()).isNotSameInstanceAs(tracker)
+    }
+
+    @Test
     fun `init with new options replaces the tracker`() {
         Dito.init(manifestContext(apiKey = "key", apiSecret = "secret"), null)
         val tracker = currentTracker()
