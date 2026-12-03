@@ -96,4 +96,17 @@ data class NotificationResult(
     val logId: String = "",
     /** `notification_name` da campanha; vazio quando o push não tem. */
     val notificationName: String = "",
-)
+) {
+    // Assinatura pública anterior, mantida para quem compilou contra o AAR antigo (sem NoSuchMethodError).
+    constructor(
+        notificationId: String,
+        reference: String,
+        deepLink: String,
+        actionId: String,
+        actionLabel: String,
+        customData: Map<String, String>,
+    ) : this(
+        notificationId, reference, deepLink, actionId, actionLabel, customData,
+        userId = "", logId = "", notificationName = "",
+    )
+}
