@@ -188,7 +188,7 @@ try {
 ```
 
 **Notas**:
-- Sem `identify`, eventos e registro de token são enviados como aparelho anônimo (a partir do SDK nativo iOS 3.8 / Android 3.9); depois do `identify`, vão com o usuário
+- Sem `identify`, eventos e registro de token são enviados como aparelho anônimo (no Android, a partir do SDK nativo 3.9; no iOS, a partir do SDK nativo 3.8, que só sai pelo SwiftPM — o plugin ainda resolve o DitoSDK pelo CocoaPods, parado na 3.7.0, então no iOS isso ainda não vale); depois do `identify`, vão com o usuário
 - O email é opcional, mas se fornecido deve ser válido
 
 ---
@@ -230,7 +230,7 @@ try {
 ```
 
 **Notas**:
-- Sem `identify`, eventos e registro de token são enviados como aparelho anônimo (a partir do SDK nativo iOS 3.8 / Android 3.9); depois do `identify`, vão com o usuário
+- Sem `identify`, eventos e registro de token são enviados como aparelho anônimo (no Android, a partir do SDK nativo 3.9; no iOS, a partir do SDK nativo 3.8, que só sai pelo SwiftPM — o plugin ainda resolve o DitoSDK pelo CocoaPods, parado na 3.7.0, então no iOS isso ainda não vale); depois do `identify`, vão com o usuário
 - Dados são sincronizados automaticamente em background
 
 ---
@@ -671,7 +671,7 @@ Se você estiver enfrentando problemas de performance, verifique:
 
 **Checklist**:
 1. ✅ SDK inicializado (`DitoSdk.initialize()`)
-2. ✅ Usuário identificado antes do evento, se ele deve ir com o usuário (sem `identify`, vai como aparelho anônimo a partir do SDK nativo iOS 3.8 / Android 3.9)
+2. ✅ Usuário identificado antes do evento, se ele deve ir com o usuário (sem `identify`, vai como aparelho anônimo no Android a partir do SDK nativo 3.9; no iOS, ainda não, porque o plugin resolve o DitoSDK 3.7.0 do CocoaPods)
 3. ✅ Conexão com internet (ou aguardar sincronização offline)
 
 ```typescript
