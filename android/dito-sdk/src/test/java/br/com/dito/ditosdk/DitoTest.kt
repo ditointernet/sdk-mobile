@@ -383,6 +383,24 @@ class DitoTest {
     }
 
     @Test
+    fun `notificationClick should return empty user, log and notification name when push has none`() {
+        initializeDito()
+
+        val result = Dito.notificationClick(
+            mapOf(
+                "notification" to "notif123",
+                "reference" to "ref123",
+                "deeplink" to "app://metas",
+            ),
+            null,
+        )
+
+        assertThat(result.userId).isEmpty()
+        assertThat(result.logId).isEmpty()
+        assertThat(result.notificationName).isEmpty()
+    }
+
+    @Test
     fun `notificationClick should not process when reference is empty`() = runBlocking {
         initializeDito()
 
