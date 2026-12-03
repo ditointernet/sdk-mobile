@@ -9,17 +9,18 @@ if [ -z "$project_dir" ] || [ -z "$tag_prefix" ]; then
   exit 0
 fi
 
-last_tag="$(git tag --merged HEAD --list "${tag_prefix}v*" --sort=-v:refname | head -n 1 || true)"
-if [ -z "$last_tag" ]; then
+releasable="$(bash "$(dirname "$0")/releasable-commits.sh" "$project_dir" "$tag_prefix")"
+if [ -z "$releasable" ]; then
   exit 0
 fi
+mapfile -t commits <<<"$releasable"
 
-subjects="$(git log "${last_tag}..HEAD" --format='%s' -- "$project_dir" 2>/dev/null || true)"
+subjects="$(git log --no-walk=unsorted --format='%s' "${commits[@]}")"
 if [ -z "$subjects" ]; then
   exit 0
 fi
 
-bodies="$(git log "${last_tag}..HEAD" --format='%B%n' -- "$project_dir" 2>/dev/null || true)"
+bodies="$(git log --no-walk=unsorted --format='%B%n' "${commits[@]}")"
 
 if printf "%s\n" "$subjects" | grep -Eq '^[a-zA-Z]+(\([^)]+\))?!:'; then
   echo major
