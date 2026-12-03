@@ -396,6 +396,7 @@ static async unregisterDeviceToken(token: string): Promise<void>
 **Possíveis Erros**:
 - `DitoError` com código `NOT_INITIALIZED`: Se o SDK não foi inicializado
 - `DitoError` com código `INVALID_PARAMETERS`: Se `token` for null ou vazio
+- `DitoError` com código `NETWORK_ERROR`: no Android, se o envio do descadastro falhar
 
 **Exemplo**:
 ```typescript
@@ -407,9 +408,28 @@ if (token) {
 
 **Notas**:
 - Use este método quando o usuário fizer logout ou desabilitar notificações
-- A Promise resolve sem esperar o envio, nas duas plataformas; falha de rede não rejeita. No Android, um unregister que falha por rede não é reenviado; no iOS, entra na fila de retry
+- No Android, a Promise só resolve depois do envio e rejeita com `NETWORK_ERROR` se ele falhar; um descadastro que falha não é reenviado
+- No iOS, a Promise resolve sem esperar o envio e falha de rede não rejeita: o descadastro entra na fila de retry. A requisição só é montada na hora do envio, com a chave ativa naquele momento, então um `initialize` com outra chave logo em seguida pode fazer o descadastro sair com a chave nova
 
-**Troca de marca**: para o mesmo aparelho passar a receber push de outra marca, chame `unregisterDeviceToken` com o token enquanto a marca anterior ainda está inicializada, e só depois o `initialize` com a chave da nova marca seguido de `registerDeviceToken`. Sem o `unregisterDeviceToken`, o token continua cadastrado na marca anterior. A bridge não expõe `logout` nem `clearStoredCredential` da SDK Android; no Android, a credencial gravada passa a ser a do novo `initialize`.
+**Troca de marca**: a SDK não descadastra o token da marca anterior. O app faz isso sozinho, só quando a marca muda (não no logout nem na troca de usuário da mesma marca):
+
+1. compara a chave nova com a chave anterior, que o próprio app guarda no aparelho;
+2. se mudou, chama `await DitoSdk.unregisterDeviceToken(token)` com a SDK ainda na chave anterior. No Android, a Promise só resolve depois do envio, porque o `initialize` com outra chave fecha a SDK em uso e cancela um envio que ainda não terminou; se ela rejeitar (sem rede, por exemplo), o descadastro não é reenviado e o token continua cadastrado na marca anterior;
+3. chama `initialize` com a chave nova e depois `identify`;
+4. chama `registerDeviceToken(token)` de novo. O `unregisterDeviceToken` apaga o último token guardado, então o `identify` na marca nova não o reenvia sozinho.
+
+```typescript
+if (previousApiKey && previousApiKey !== newApiKey) {
+  await DitoSdk.unregisterDeviceToken(token);
+}
+await DitoSdk.initialize({ apiKey: newApiKey });
+await DitoSdk.identify({ id: userId });
+await DitoSdk.registerDeviceToken(token);
+```
+
+Limite no iOS: o `await` não garante a ordem, porque a Promise resolve antes do envio e o descadastro lê a chave ativa só na hora de sair. Com o `initialize` da marca nova logo em seguida, ele pode sair com a chave nova, e o token continua cadastrado na marca anterior.
+
+A bridge não expõe `logout` nem `clearStoredCredential` da SDK Android; no Android, a credencial gravada passa a ser a do novo `initialize`. Detalhes do lado Android no [MIGRATION.md](../android/MIGRATION.md#limite-troca-de-marca-no-mesmo-aparelho).
 
 ## 🔔 Push Notifications
 
@@ -658,7 +678,7 @@ class MyFirebaseMessagingService : ReactNativeFirebaseMessagingService() {
 A bridge também tem o método estático `DitoSdkModule.handleNotification(context, remoteMessage)`, com limites:
 
 - só registra a leitura de um push cujo payload vem aninhado na chave `data`; não exibe a notificação nem grava no inbox
-- sem a SDK inicializada, ele retorna `false` sem chamar a SDK. Para inicializar, usa a `API_KEY` do manifesto ou, sem ela, a credencial gravada pelo último `initialize`, mas só no modo chave móvel: no modo legado nada que autentique é gravado, e sem o manifesto o push com app fechado não é registrado
+- sem a SDK inicializada, ele tenta inicializar pela `API_KEY` do manifesto ou, sem ela, pela credencial gravada pelo último `initialize`; se não conseguir, retorna `false`. A credencial só é gravada no modo chave móvel: no modo legado nada que autentique é gravado, e sem o manifesto o push com app fechado não é registrado
 - como `false` também é a resposta para push que não é da Dito, um push da Dito que chega antes da SDK inicializada cai no tratamento do app
 
 ```kotlin

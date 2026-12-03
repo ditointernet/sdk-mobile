@@ -448,29 +448,29 @@ Este é o item que mais quebra integração híbrida, e o sintoma engana.
 Seu app chama `initialize(appKey:, appSecret:)` no Dart/JS, e você conclui que a
 credencial está resolvida. Não está — para o caminho que importa.
 
-Quando o app está **encerrado** e a pessoa toca na notificação, o Android sobe a
-`NotificationOpenedActivity` num **processo novo**, onde o Dart/JS que chamaria
-`initialize(...)` ainda não rodou. Ela então usa a variante que lê o manifest. Sem a
-chave lá, essa chamada lança:
+Quando o app está **encerrado** e um push chega ou é tocado, o Android sobe a SDK num
+**processo novo**, onde o Dart/JS que chamaria `initialize(...)` ainda não rodou. Nesse
+processo a SDK Android usa a chave do manifest. Sem ela, a partir da SDK Android 3.10.0,
+usa a chave móvel gravada pelo último `initialize` por código, mas só no modo X-Api-Key
+(sem secret). No modo legado (key + secret por código), nada que autentique vai para o
+disco, e a única fonte é o manifest. Sem nenhuma credencial:
 
-| Toque | Sem a chave no manifest |
+| Toque | Sem credencial no processo novo |
 | --- | --- |
-| **num botão** de ação | funciona — o broadcast não passa pelo tracker |
-| **no corpo** da notificação | o clique **não é registrado** |
+| **num botão** de ação | o app abre; o clique **não é registrado** |
+| **no corpo** da notificação | o app abre; o clique **não é registrado** |
 
-Quem testa só o botão conclui que está tudo bem. O mesmo vale no iOS: credencial
-passada por código só existe no processo que rodou aquele código; num cold start por
-push a única fonte é o `Info.plist`.
+O app abre normalmente, então o defeito passa despercebido. O mesmo vale no iOS:
+credencial passada por código só existe no processo que rodou aquele código; num cold
+start por push a única fonte é o `Info.plist`.
 
 **Regra: em Flutter, RN ou qualquer híbrido, ponha as chaves no manifest e no
-`Info.plist`, mesmo inicializando por código.** Não é redundância — são processos
-diferentes.
+`Info.plist`, mesmo inicializando por código.** Não é redundância: são processos
+diferentes. No Android com X-Api-Key (3.10.0 ou mais nova), o manifest só deixa de ser
+necessário depois que o app rodou o `initialize` por código uma vez na instalação.
 
-Exceção parcial no React Native com a SDK Android 3.10.0 ou posterior: no modo chave
-móvel (`initialize` sem `apiSecret`), o processo novo usa a chave gravada pelo último
-`initialize`. Isso só vale depois do primeiro `initialize` na instalação e não vale no
-modo legado, em que nada que autentique é gravado; por isso a regra continua: chave no
-manifest. Detalhes no [README do React Native](../react-native/README.md#android).
+No React Native, o modo X-Api-Key é o `initialize` sem `apiSecret`. Detalhes no
+[README do React Native](../react-native/README.md#android).
 
 ## 4-C · Android, com a credencial fora do commit
 
