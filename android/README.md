@@ -187,9 +187,9 @@ class MyApplication : Application() {
 
 ### init com credencial em código
 
-**Descrição**: Inicializa o SDK com a credencial passada em código, sem `meta-data` no manifesto. É a forma usada pelas bridges (React Native, Flutter) e por apps que trocam de marca em tempo de execução.
+**Descrição**: Inicializa a SDK com a credencial passada em código, sem `meta-data` no manifesto. É a forma usada pelas bridges (React Native, Flutter) e por apps que trocam de marca em tempo de execução.
 
-A partir da 3.10.0, no modo chave móvel (sem `apiSecret`), a chave fica gravada no aparelho para o processo aberto por um push com o app fechado, quando o manifest não traz `br.com.dito.API_KEY`. Ela fica sem criptografia de propósito: é pública, a mesma que vai no APK de quem usa o manifest. No modo legado (`apiKey` + `apiSecret`), nada que autentique vai para o disco: a credencial fica só em memória, e o aparelho guarda só uma impressão digital da secret (SHA1 do hash), que serve para reconhecer a troca de marca e não autentica. Nesse modo, com o app fechado, o push só inicializa o SDK com a chave no manifest.
+A partir da 3.10.0, no modo chave móvel (sem `apiSecret`), a chave fica gravada no aparelho para o processo aberto por um push com o app fechado, quando o manifest não traz `br.com.dito.API_KEY`. Ela fica sem criptografia de propósito: é pública, a mesma que vai no APK de quem usa o manifest. No modo legado (`apiKey` + `apiSecret`), nada que autentique vai para o disco: a credencial fica só em memória, e o aparelho guarda só uma impressão digital da secret (SHA1 do hash), que serve para reconhecer a troca de marca e não autentica. Nesse modo, com o app fechado, o push só inicializa a SDK com a chave no manifest.
 
 A chave gravada fica nas SharedPreferences `br.com.dito.ditosdk.credential`. Para tirá-la do backup do Android, exclua o arquivo `br.com.dito.ditosdk.credential.xml` (domínio `sharedpref`) nas regras de backup do app: `android:dataExtractionRules` a partir do Android 12 (em `cloud-backup` e `device-transfer`) e `android:fullBackupContent` antes. O exemplo completo está no [MIGRATION.md](MIGRATION.md#fila-offline-e-identify-separados-por-chave).
 
@@ -443,7 +443,7 @@ if (!token.isNullOrEmpty()) {
 ```
 
 **Notas**:
-- Use este método quando o usuário fizer logout ou desabilitar notificações
+- Use este método quando o app não deve mais receber push naquele aparelho (por exemplo, o usuário desabilitou notificações ou o app decide descadastrar no logout). Na troca de marca, ele é obrigatório (ver a ordem em [init com credencial em código](#init-com-credencial-em-código))
 - Se o token for null ou vazio, o método retorna silenciosamente
 - Na troca de marca, chame com a chave anterior ainda ativa e espere o callback antes do `init` com a chave nova, que fecha a SDK em uso e cancela um envio que ainda não terminou. Se o callback vier com erro, o descadastro não é reenviado. Depois do `init`, chame `identify` e [`registerDevice`](#registerdevice) de novo: este método apaga o último token guardado, e o `identify` não o reenvia sozinho. O `logout` não descadastra o token (ver o [MIGRATION.md](MIGRATION.md#limite-troca-de-marca-no-mesmo-aparelho))
 
