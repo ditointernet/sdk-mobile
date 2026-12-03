@@ -1,3 +1,15 @@
+### Correções
+
+- fix(react-native): ios depende do DitoSDK publicado com versao fixada (NOT-5550) (22ad611)
+
+### Outros
+
+- Merge remote-tracking branch 'origin/main' into feat/NOT-5550-wrappers-versao-nativa (bfbd1b6)
+
+### Outros
+
+- chore(release): android 3.9.0 (9ef8213)
+
 ### Funcionalidades
 
 - feat: rich mobile push, consolidado e validado em dispositivo (E3–E7) (#29) (b23d2ee)

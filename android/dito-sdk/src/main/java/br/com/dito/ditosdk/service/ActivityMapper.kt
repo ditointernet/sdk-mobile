@@ -9,10 +9,17 @@ import br.com.dito.ditosdk.CustomData
 import br.com.dito.ditosdk.Event
 import br.com.dito.ditosdk.Identify
 import br.com.dito.ditosdk.IdentifyOff
+import br.com.dito.ditosdk.utils.parseISO
 import com.google.gson.Gson
 import com.google.protobuf.Timestamp
 import java.util.UUID
+import java.util.concurrent.atomic.AtomicBoolean
 import mobileingest.v1.Api
+
+private const val PUSH_CHANNEL = "mobile"
+
+internal class DeviceIdUnavailableException :
+    IllegalStateException("device_id indisponível: nenhum request sai para o mobile-ingest sem ele.")
 
 internal class ActivityMapper(private val context: Context) {
 
@@ -58,7 +65,22 @@ internal class ActivityMapper(private val context: Context) {
             .build()
     }
 
-    fun mapTrack(event: Event, activityId: String = UUID.randomUUID().toString()): Api.Activity {
+    fun mapAnonymousIdentify(): Api.Activity {
+        val identify = Identify("").apply {
+            data = CustomData().apply {
+                add("device_model", Build.MODEL ?: "")
+                add("sdk_version", BuildConfig.DITO_SDK_VERSION)
+            }
+        }
+        return mapIdentify(identify)
+    }
+
+    /** @param queuedAt hora do evento (a do track ou a gravada na fila); sem ela, a hora atual. */
+    fun mapTrack(
+        event: Event,
+        activityId: String = UUID.randomUUID().toString(),
+        queuedAt: String? = null,
+    ): Api.Activity {
         val track = Api.Activity.TrackActivity.newBuilder()
             .setEvent(event.action)
             .setRevenue(event.revenue?.toFloat() ?: 0f)
@@ -68,7 +90,7 @@ internal class ActivityMapper(private val context: Context) {
             .setId(activityId)
             .setType(Api.ActivityType.ACTIVITY_TRACK)
             .setTrack(track)
-            .setTimestamp(nowTimestamp())
+            .setTimestamp(timestampOf(queuedAt))
             .build()
     }
 
@@ -109,13 +131,12 @@ internal class ActivityMapper(private val context: Context) {
         identifier: String,
         activityId: String = UUID.randomUUID().toString(),
         data: Map<String, String> = emptyMap(),
+        logId: String = "",
+        notificationName: String = "",
+        queuedAt: String? = null,
     ): Api.Activity {
-        val ni = Api.NotificationInfo.newBuilder()
-            .setNotificationId(notificationId)
-            .setIdentifier(identifier)
-            .build()
         val clickBuilder = Api.Activity.TrackPushClickActivity.newBuilder()
-            .setNotification(ni)
+            .setNotification(notificationInfo(notificationId, logId, notificationName, identifier))
         if (data.isNotEmpty()) {
             val customData = CustomData().apply { data.forEach { (key, value) -> add(key, value) } }
             clickBuilder.putAllData(customDataToProto(customData))
@@ -125,9 +146,41 @@ internal class ActivityMapper(private val context: Context) {
             .setId(activityId)
             .setType(Api.ActivityType.ACTIVITY_TRACK)
             .setTrackPushClick(click)
-            .setTimestamp(nowTimestamp())
+            .setTimestamp(timestampOf(queuedAt))
             .build()
     }
+
+    fun mapPushReceipt(
+        notificationId: String,
+        logId: String,
+        notificationName: String,
+        identifier: String,
+        activityId: String = UUID.randomUUID().toString(),
+        queuedAt: String? = null,
+    ): Api.Activity {
+        val receipt = Api.Activity.TrackPushReceiptActivity.newBuilder()
+            .setNotification(notificationInfo(notificationId, logId, notificationName, identifier))
+            .build()
+        return Api.Activity.newBuilder()
+            .setId(activityId)
+            .setType(Api.ActivityType.ACTIVITY_TRACK)
+            .setTrackPushReceipt(receipt)
+            .setTimestamp(timestampOf(queuedAt))
+            .build()
+    }
+
+    private fun notificationInfo(
+        notificationId: String,
+        logId: String,
+        notificationName: String,
+        identifier: String,
+    ): Api.NotificationInfo = Api.NotificationInfo.newBuilder()
+        .setNotificationId(notificationId)
+        .setDispatchId(logId)
+        .setName(notificationName)
+        .setIdentifier(identifier)
+        .setChannel(PUSH_CHANNEL)
+        .build()
 
     fun buildRequest(userId: String, activities: List<Api.Activity>, token: String?): Api.Request {
         val device = buildDeviceInfo(token)
@@ -145,14 +198,54 @@ internal class ActivityMapper(private val context: Context) {
             .build()
     }
 
-    fun buildDeviceInfo(token: String?): Api.DeviceInfo =
-        Api.DeviceInfo.newBuilder()
+    fun buildDeviceInfo(token: String?): Api.DeviceInfo {
+        val id = requireDeviceId()
+        return Api.DeviceInfo.newBuilder()
             .setOs(Api.DeviceOs.DEVICE_OS_ANDROID)
-            .setDeviceId(DeviceIdProvider.get(context))
+            .setDeviceId(id)
             .setToken(token ?: "")
             .setOsVersion(Build.VERSION.RELEASE ?: "")
             .setDeviceModel(Build.MODEL ?: "")
             .build()
+    }
+
+    fun requireDeviceId(): String {
+        val id = deviceId
+        if (id.isEmpty()) {
+            throw DeviceIdUnavailableException().also { Log.e("ActivityMapper", it.message, it) }
+        }
+        return id
+    }
+
+    @Volatile
+    private var cachedDeviceId: String? = null
+
+    private val deviceIdMissing = AtomicBoolean(false)
+
+    /** Chamado uma vez quando uma leitura acha o device_id depois de uma leitura vazia. */
+    @Volatile
+    var onDeviceIdAvailable: (() -> Unit)? = null
+
+    // Vazio não fica em cache: o ANDROID_ID pode aparecer numa leitura seguinte.
+    val deviceId: String
+        get() = resolveDeviceId().also { (_, arrived) -> if (arrived) onDeviceIdAvailable?.invoke() }.first
+
+    /** Igual a [deviceId], sem avisar [onDeviceIdAvailable]: para quem já vai drenar a fila. */
+    fun deviceIdForFlush(): String = resolveDeviceId().first
+
+    /** Lê sem avisar [onDeviceIdAvailable]; true se foi esta leitura que achou o id depois de uma vazia. */
+    fun claimDeviceIdArrival(): Boolean = resolveDeviceId().second
+
+    private fun resolveDeviceId(): Pair<String, Boolean> {
+        cachedDeviceId?.let { return it to false }
+        val id = DeviceIdProvider.get(context)
+        if (id.isEmpty()) {
+            deviceIdMissing.set(true)
+            return id to false
+        }
+        cachedDeviceId = id
+        return id to deviceIdMissing.getAndSet(false)
+    }
 
     private fun buildAppInfo(): Api.AppInfo {
         val p = context.packageName
@@ -222,11 +315,15 @@ internal class ActivityMapper(private val context: Context) {
         return gson.toJson(custom.params)
     }
 
-    private fun nowTimestamp(): Timestamp {
-        val now = java.time.Instant.now()
-        return Timestamp.newBuilder()
-            .setSeconds(now.epochSecond)
-            .setNanos(now.nano)
+    private fun nowTimestamp(): Timestamp = toTimestamp(java.time.Instant.now())
+
+    // Hora gravada na fila (reenvio); sem ela ou inválida, a hora atual.
+    private fun timestampOf(queuedAt: String?): Timestamp =
+        queuedAt?.let(::parseISO)?.let { toTimestamp(it.toInstant()) } ?: nowTimestamp()
+
+    private fun toTimestamp(instant: java.time.Instant): Timestamp =
+        Timestamp.newBuilder()
+            .setSeconds(instant.epochSecond)
+            .setNanos(instant.nano)
             .build()
-    }
 }
