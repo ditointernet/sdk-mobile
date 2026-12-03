@@ -223,8 +223,10 @@ internal class Tracker(
         val identify = mapper.mapIdentify(mapper.fromIdentifyOff(pending))
         client.activity(mapper.buildRequest(userId, listOf(identify) + activities, token))
         markIdentifySent(pending)
-        // Como no reenvio do identify pela fila; um register neste request já levou o token.
-        if (id == userId && activities.none { it.hasTokenRegister() }) registerLastToken(userId)
+        // Como no reenvio do identify pela fila. Register ou ping neste request vêm do registerFor, que
+        // segura o tokenNetwork (não reentrante); token trocado no meio sai pelo próprio registerToken e
+        // um login no meio, pelo identify().
+        if (id == userId && activities.none { it.hasTokenRegister() || it.hasTokenPing() }) registerLastToken(userId)
     }
 
     private suspend fun sendWithOtherKey(
@@ -293,7 +295,7 @@ internal class Tracker(
         }
     }
 
-    /** `false` se o reenvio do token falhou. */
+    /** `false` se o token pendente não saiu: a fila conta como falha da passada e respeita a espera. */
     internal suspend fun registerLastToken(userId: String): Boolean {
         val token = anonymousState.lastToken ?: return true
         val confirmed = synchronized(idLock) {
@@ -304,7 +306,7 @@ internal class Tracker(
             registerFor(userId, token)
             true
         } catch (e: Exception) {
-            Log.e("Tracker", "Falha ao reenviar o token após o identify.", e)
+            Log.e("Tracker", "Falha ao reenviar o token.", e)
             false
         }
     }
@@ -324,6 +326,8 @@ internal class Tracker(
             } catch (e: Exception) {
                 if (debug) Log.d("Tracker", "registerToken error: $e", e)
                 callback?.invoke(null, e)
+                // O token que falhou sai na próxima passada da fila.
+                trackerRetry?.uploadEvents()
             }
         }
     }

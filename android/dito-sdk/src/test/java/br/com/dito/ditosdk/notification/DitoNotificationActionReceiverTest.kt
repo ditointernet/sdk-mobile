@@ -4,8 +4,11 @@ import android.content.Context
 import android.content.Intent
 import androidx.test.core.app.ApplicationProvider
 import br.com.dito.ditosdk.Dito
+import br.com.dito.ditosdk.DitoNotificationHandler
 import br.com.dito.ditosdk.NotificationResult
+import com.google.common.truth.Truth.assertThat
 import io.mockk.every
+import io.mockk.mockk
 import io.mockk.mockkObject
 import io.mockk.unmockkObject
 import io.mockk.verify
@@ -100,5 +103,24 @@ class DitoNotificationActionReceiverTest {
                 any(),
             )
         }
+    }
+
+    @Test
+    fun `entrega user id, log id e nome da notificacao no NotificationResult do clique`() {
+        var result: NotificationResult? = null
+        every { Dito.notificationClick(any(), any()) } answers {
+            DitoNotificationHandler.handleClick(firstArg(), secondArg(), mockk(relaxed = true))
+                .also { result = it }
+        }
+        val intent = clickIntent("case3-notification", reference = null).apply {
+            putExtra(DitoNotificationActionReceiver.EXTRA_LOG_ID, "log-1")
+            putExtra(DitoNotificationActionReceiver.EXTRA_NOTIFICATION_NAME, "Campanha")
+        }
+
+        receiver.onReceive(context, intent)
+
+        assertThat(result?.userId).isEqualTo("user-1")
+        assertThat(result?.logId).isEqualTo("log-1")
+        assertThat(result?.notificationName).isEqualTo("Campanha")
     }
 }

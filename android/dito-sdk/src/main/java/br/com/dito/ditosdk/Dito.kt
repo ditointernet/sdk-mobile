@@ -315,7 +315,7 @@ object Dito {
     ) {
         val debug = options?.debug == true
         val retry = options?.retry ?: 5
-        val settings = "$retry:$debug"
+        val settings = "$retry:$debug:${options?.httpClientBuilder != null}"
         val keepsRunningTracker = options == null || (options.httpClientBuilder == null && settings == trackerSettings)
         if (::tracker.isInitialized && signature == trackerSignature && keepsRunningTracker) {
             trackerRetry.uploadEvents()
