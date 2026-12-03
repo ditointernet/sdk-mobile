@@ -27,7 +27,7 @@ final class MobileIngestClient: MobileIngestClientProtocol {
     func activity(_ request: Mobileingest_V1_Request) async throws -> Mobileingest_V1_Response {
         let response = await generatedClient.activity(request: request, headers: authHeaders)
         guard let message = response.message else {
-            throw MobileIngestError(message: response.error?.message ?? "unknown error")
+            throw MobileIngestError(message: response.error?.message ?? "unknown error", code: response.error?.code ?? .unknown)
         }
         return message
     }
@@ -74,5 +74,19 @@ final class MobileIngestClient: MobileIngestClientProtocol {
 
 struct MobileIngestError: LocalizedError {
     let message: String
+    /// Connect code. No connection, timeouts and 5xx arrive as unknown, deadlineExceeded, unavailable or internal.
+    var code: Code = .unknown
     var errorDescription: String? { message }
+
+    /// The server refused the request itself (4xx): sending it again won't change the answer.
+    /// A 401/403 without a Connect body (e.g. captive portal) also lands here on purpose: only the app's result changes.
+    var isClientRejection: Bool {
+        switch code {
+        case .invalidArgument, .failedPrecondition, .outOfRange, .notFound, .alreadyExists,
+             .permissionDenied, .unauthenticated:
+            return true
+        default:
+            return false
+        }
+    }
 }

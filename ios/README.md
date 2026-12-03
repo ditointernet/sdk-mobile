@@ -32,7 +32,12 @@ Com o DitoSDK você pode:
 
 ## 📦 Instalação
 
-### Opção 1: Via CocoaPods (Recomendado)
+### Opção 1: Via CocoaPods
+
+> **O CocoaPods parou na 3.7.0.** O trunk do CocoaPods ficou somente leitura em
+> 2026-12-02 e não aceita versão nova. Versões a partir da 3.8.0 saem só pelo
+> [Swift Package Manager](#opção-2-via-swift-package-manager-spm), que passa a ser o
+> caminho recomendado.
 
 #### 1. Adicione o DitoSDK ao Podfile
 
@@ -62,6 +67,14 @@ pod install
 2. Cole a URL: `https://github.com/ditointernet/sdk-mobile`
 3. Em **Dependency Rule**, escolha **Up to Next Major Version** e informe `3.6.0`
 4. Confirme em **Add Package**
+
+> **A versão do SPM é a tag sem prefixo.** O SPM só enxerga tags `X.Y.Z` (ou
+> `vX.Y.Z`), então cada release `ios-vX.Y.Z` também ganha a tag `X.Y.Z` no mesmo
+> commit — é essa que você informa no Xcode. O mínimo é `3.6.0` pelo mesmo motivo do
+> CocoaPods (rich push); a regra *Up to Next Major* resolve sempre a versão mais nova
+> abaixo de `4.0.0`. As tags antigas `v3.0.0` e `v3.0.1` não têm rich push: se o Xcode
+> resolveu uma delas, troque a regra para `3.6.0` e rode **File > Packages > Update to
+> Latest Package Versions**.
 
 #### 2. Selecione o target
 

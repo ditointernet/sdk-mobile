@@ -35,7 +35,11 @@ public class Dito {
   #endif
   private var reachability = try! Reachability()
   private var backingRetry: DitoRetry?
+  private let retryLock = NSLock()
+  private var reconnectRetry: DispatchWorkItem?
   var retry: DitoRetry {
+    retryLock.lock()
+    defer { retryLock.unlock() }
     if let existing = backingRetry {
       return existing
     }
@@ -85,10 +89,34 @@ public class Dito {
 
   public func configure() {
     DispatchQueue.main.async {
+      // configure() runs on every receive; remove first so each observer is registered only once.
+      NotificationCenter.default.removeObserver(self, name: .reachabilityChanged, object: nil)
       NotificationCenter.default.addObserver(
         self,
         selector: #selector(self.reachabilityChanged(_:)),
         name: .reachabilityChanged,
+        object: nil
+      )
+      NotificationCenter.default.removeObserver(
+        self,
+        name: UIApplication.willEnterForegroundNotification,
+        object: nil
+      )
+      NotificationCenter.default.addObserver(
+        self,
+        selector: #selector(self.applicationWillEnterForeground(_:)),
+        name: UIApplication.willEnterForegroundNotification,
+        object: nil
+      )
+      NotificationCenter.default.removeObserver(
+        self,
+        name: UIApplication.protectedDataDidBecomeAvailableNotification,
+        object: nil
+      )
+      NotificationCenter.default.addObserver(
+        self,
+        selector: #selector(self.applicationWillEnterForeground(_:)),
+        name: UIApplication.protectedDataDidBecomeAvailableNotification,
         object: nil
       )
 
@@ -265,9 +293,7 @@ public class Dito {
     completion: ((Result<Void, Error>) -> Void)? = nil
   ) {
     // Dump do payload no processo do app, par da linha `source:"nse"` que a extensão emite. Fica
-    // aqui, na entrada pública, e não no caminho legado `DitoNotification.notificationRead`: era ele
-    // o único a dumpar, e ninguém que usa a API atual passa por lá — o diagnóstico ficava cego
-    // exatamente do lado do app.
+    // aqui, na entrada pública, para cobrir todo app que usa a API atual.
     DitoPushDebugLog.dump(event: .received, source: .app, userInfo: userInfo)
     let received = createNotificationReceived(from: userInfo)
     sendNotificationReceivedActivities(received, token: token, completion: completion)
@@ -332,6 +358,7 @@ public class Dito {
     token: String,
     completion: ((Result<Void, Error>) -> Void)? = nil
   ) {
+    let receivedAt = Date()
     Dito.shared.configure()
     _ = DitoCoreDataManager.shared.persistentContainer
     DitoNotificationCoreDataManager.shared.insert(
@@ -347,6 +374,13 @@ public class Dito {
       DitoLogger.warning(
         "receive-ios-notification não enviado: user_id ausente no payload (topo ou data)"
       )
+      completion?(.success(()))
+      return
+    }
+
+    // O ingest descarta em silêncio um Receipt sem notification_id.
+    guard !received.notification.isEmpty else {
+      DitoLogger.warning("receive-ios-notification não enviado: notification ausente no payload")
       completion?(.success(()))
       return
     }
@@ -368,6 +402,7 @@ public class Dito {
       await deliverNotificationReceivedActivities(
         received: received,
         token: token,
+        receivedAt: receivedAt,
         completion: completion
       )
     }
@@ -376,11 +411,11 @@ public class Dito {
   private static func deliverNotificationReceivedActivities(
     received: DitoNotificationReceived,
     token: String,
+    receivedAt: Date,
     completion: ((Result<Void, Error>) -> Void)? = nil
   ) async {
     var backgroundTask: UIBackgroundTaskIdentifier = .invalid
-    let isRunningUnitTests = ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] != nil
-    if !isRunningUnitTests {
+    if !Dito.isRunningUnitTests {
       await MainActor.run {
         backgroundTask = UIApplication.shared.beginBackgroundTask(withName: "DitoReceiveNotification") {
           if backgroundTask != .invalid {
@@ -407,14 +442,20 @@ public class Dito {
     let ingestClient: MobileIngestClientProtocol = MobileIngestClient.buildFromDitoConfig()
     #endif
     let identifyActivity = mapper.mapFromDitoUser(userData: DitoUser(), userId: received.userId)
-    let trackActivity = mapper.mapFromDitoEvent(createNotificationTrackEvent(received, token: token))
-    let request = mapper.buildRequest(
-      userId: received.userId,
-      activities: [identifyActivity, trackActivity]
+    let receiptActivity = mapper.mapPushReceipt(
+      notificationId: received.notification,
+      logId: received.logId,
+      notificationName: received.notificationName,
+      identifier: received.userId,
+      token: token,
+      receivedAt: receivedAt.formatToISO
     )
 
     do {
-      try await ingestClient.activity(request)
+      try await ingestClient.activity(mapper.buildRequest(
+        userId: received.userId,
+        activities: [identifyActivity, receiptActivity]
+      ))
       DitoNotificationReceiveTracker.markDelivered(
         notification: received.notification,
         logId: received.logId
@@ -434,12 +475,11 @@ public class Dito {
         token: token,
         notification: received.notification,
         logId: received.logId,
-        notificationName: received.notificationName
+        notificationName: received.notificationName,
+        receivedAt: receivedAt.formatToISO
       )
       DitoNotificationOffline().notificationReceive(pending)
-      if !isRunningUnitTests {
-        Dito.shared.retry.loadOffline()
-      }
+      Dito.flushOfflineQueue()
       completion?(.success(()))
     }
   }
@@ -462,18 +502,6 @@ public class Dito {
 
   public func markNotificationAsRead(id: String) {
     DitoNotificationCoreDataManager.shared.markAsRead(id: id)
-  }
-
-  static func createNotificationTrackEvent(_ notificationReceived: DitoNotificationReceived, token: String) -> DitoEvent {
-    DitoEvent(
-      action: "receive-ios-notification",
-      customData: [
-        "token": token,
-        "dispatch_id": notificationReceived.logId,
-        "notification_id": notificationReceived.notification,
-        "notification_name": notificationReceived.notificationName,
-      ]
-    )
   }
 
   /// Called when a notification is clicked
@@ -504,7 +532,9 @@ public class Dito {
       notificationController.notificationClick(
         notificationId: notificationReceived.notification,
         identifier: notificationReceived.identifier,
-        data: clickData
+        data: clickData,
+        logId: notificationReceived.logId,
+        notificationName: notificationReceived.notificationName
       )
     }
     if !notificationReceived.notification.isEmpty {
@@ -570,10 +600,45 @@ public class Dito {
 //MARK: - Network Connection
 extension Dito {
 
-  @objc func reachabilityChanged(_ note: Notification) {
+  static var reconnectRetryDelay: TimeInterval = 5
 
+  static var isRunningUnitTests: Bool {
+    ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] != nil
+  }
+
+  static func flushOfflineQueue() {
+    if !isRunningUnitTests {
+      shared.retry.loadOffline()
+    }
+  }
+
+  static var isOnline: Bool {
+    shared.reachability.connection != .unavailable
+  }
+
+  // A stable connection never fires reachabilityChanged, so opening the app is what flushes the queue;
+  // also run on the first unlock, as every request needs the device_id from the Keychain.
+  // Offline it would only burn a retry per row (rows are dropped after maxRetries).
+  @objc func applicationWillEnterForeground(_ note: Notification) {
+    guard reachability.connection != .unavailable else { return }
+    retry.loadOffline()
+  }
+
+  @objc func reachabilityChanged(_ note: Notification) {
+    reconnectRetry?.cancel()
+    reconnectRetry = nil
     if self.reachability.connection != .unavailable {
-      retry.loadOffline()
+      DitoRetry.cancelScheduledPass()
+      let reconnectedAt = DitoRetry.now()
+      retry.loadOffline(ignoringBackoff: true)
+      // Reachability may report the network before it works: if the pass above failed for that, try again.
+      let work = DispatchWorkItem {
+        if self.reachability.connection != .unavailable {
+          self.retry.loadOffline(ignoringFailuresSince: reconnectedAt)
+        }
+      }
+      reconnectRetry = work
+      DispatchQueue.main.asyncAfter(deadline: .now() + Dito.reconnectRetryDelay, execute: work)
     }
   }
 }
@@ -582,7 +647,8 @@ extension Dito {
 extension Dito {
   static func awaitNotificationReceivedDelivery(
     userInfo: [AnyHashable: Any],
-    token: String
+    token: String,
+    receivedAt: Date = Date()
   ) async {
     let received = createNotificationReceived(from: userInfo)
     _ = DitoCoreDataManager.shared.persistentContainer
@@ -594,18 +660,31 @@ extension Dito {
       image: received.image,
       customData: received.customData
     )
-    await deliverNotificationReceivedActivities(received: received, token: token)
+    await deliverNotificationReceivedActivities(received: received, token: token, receivedAt: receivedAt)
   }
 
   static func invalidateRetryCacheForTests() {
+    shared.retryLock.lock()
     shared.backingRetry = nil
+    shared.retryLock.unlock()
   }
 
   static func resetFacadeIsolationState() {
     NotificationCenter.default.removeObserver(shared, name: .reachabilityChanged, object: nil)
+    NotificationCenter.default.removeObserver(shared, name: UIApplication.willEnterForegroundNotification, object: nil)
+    NotificationCenter.default.removeObserver(
+      shared,
+      name: UIApplication.protectedDataDidBecomeAvailableNotification,
+      object: nil
+    )
     shared.reachability.stopNotifier()
     shared.reachability.debug_connectionOverride = nil
+    shared.reconnectRetry?.cancel()
+    shared.reconnectRetry = nil
+    DitoRetry.resetForTests()
+    shared.retryLock.lock()
     shared.backingRetry = nil
+    shared.retryLock.unlock()
     appKey = ""
     appSecret = ""
     signature = ""

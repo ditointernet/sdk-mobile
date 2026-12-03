@@ -1,5 +1,43 @@
 ### Funcionalidades
 
+- feat(ios): clique e recebimento de push com dispatch_id, channel e name (NOT-5653) (bad03f5)
+- feat(ios): enviar token e TRACK sem login como aparelho anonimo (NOT-5549) (2366ab3)
+
+### Correções
+
+- fix(ios): clique da fila reenviado com a hora do toque (NOT-5549) (f827068)
+- fix(ios): espera com relogio monotonico e passada de +5s apos falha da reconexao (NOT-5613) (4432818)
+- fix(ios): identify repetido que falha mantem o usuario identificado (NOT-5549) (8ef2ba3)
+- fix(ios): fila reenviada quando o Keychain volta e linha anonima sai junto com o identify (NOT-5653) (9d41e8c)
+- fix(ios): dono da linha so com identify confirmado e clique da fila sem gate do identify (NOT-5653) (6f1aa2b)
+- fix(ios): envio com sucesso encerra a espera da fila e espera usa relogio monotonico (NOT-5613) (dece532)
+- fix(ios): register nao apaga o de outro usuario e identify sem device_id mantem o logado (NOT-5549) (fff7b15)
+- fix(ios): fila de track guarda o dono e clique reenviado com o usuario do push (NOT-5653) (cd2d118)
+- fix(ios): recebimento sem notification_id sai da fila sem envio e ajustes do review (NOT-5653) (52e5ba5)
+- fix(ios): fila offline nao se esgota com o backend fora e ajustes do review (NOT-5613) (10e6987)
+- fix(ios): device_id obrigatorio em todo envio e ajustes do review do token (NOT-5549) (3f56a38)
+- fix(ios): receive reenviado mantem a hora da chegada e abrir o app esvazia a fila (NOT-5613) (54114c6)
+- fix(ios): fila offline de TRACK mantem a hora do evento e reenvia ao voltar a rede (NOT-5613) (a6afcee)
+- fix(ios): ajustes do review do envio anonimo de token e TRACK (NOT-5549) (492f778)
+
+### Outros
+
+- ci(ios): release sem pod trunk push e plugin Flutter parado no DitoSDK 3.7 (bf76a51)
+- test(ios): le o limite do clique depois de gravado na fila (NOT-5549) (491113f)
+- Merge pull request #45 from ditointernet/Gab-Agrela-dito/not-5671-ios-tags-spm (a37c2e9)
+- docs(ios): explica que a versão do SPM é a tag sem prefixo (f9b4390)
+- Merge remote-tracking branch 'origin/feat/NOT-5613-ios-fila-offline' into feat/NOT-5653-ios-push-clique-recebimento (833c1be)
+- Merge remote-tracking branch 'origin/feat/NOT-5549-ios-anonimo' into feat/NOT-5613-ios-fila-offline (91a48d1)
+- Merge remote-tracking branch 'origin/feat/NOT-5613-ios-fila-offline' into feat/NOT-5653-ios-push-clique-recebimento (ec2572f)
+- Merge remote-tracking branch 'origin/feat/NOT-5549-ios-anonimo' into feat/NOT-5613-ios-fila-offline (f9aa9c1)
+- Merge remote-tracking branch 'origin/feat/NOT-5613-ios-fila-offline' into feat/NOT-5653-ios-push-clique-recebimento (ac448f8)
+- Merge remote-tracking branch 'origin/feat/NOT-5549-ios-anonimo' into feat/NOT-5613-ios-fila-offline (4fcae44)
+- test(ios): slot anonimo do token sai junto com o register enviado ao usuario (NOT-5549) (f5a00fa)
+- Merge remote-tracking branch 'origin/feat/NOT-5549-ios-anonimo' into feat/NOT-5613-ios-fila-offline (6a32668)
+- refactor(ios): remove DitoNotification.notificationRead(with:) sem uso (NOT-5654) (82929e4)
+
+### Funcionalidades
+
 - feat: rich mobile push, consolidado e validado em dispositivo (E3–E7) (#29) (b23d2ee)
 
 ### Funcionalidades

@@ -50,14 +50,13 @@ class DitoIdentify {
             return
         }
         let activity = mapper.mapFromDitoUser(userData: userData, userId: id)
-        let request = mapper.buildRequest(userId: id, activities: [activity])
         let signupRequest = DitoSignupRequest(
             platformAppKey: Dito.appKey.isEmpty ? Dito.apiKey : Dito.appKey,
             sha1Signature: Dito.signature,
             userData: userData
         )
         do {
-            try await client.activity(request)
+            try await client.activity(mapper.buildRequest(userId: id, activities: [activity]))
             identifyOffline.identify(id: id, params: signupRequest, reference: id, send: true)
             identifyOffline.finishIdentify()
 
@@ -66,12 +65,18 @@ class DitoIdentify {
             #endif
 
             completion?(.success(.sent))
+            DitoNotification(client: client).registerLastToken()
+            DitoRetry.endFailureBackoff()
             retry.loadOffline()
         } catch {
-            identifyOffline.identify(id: id, params: signupRequest, reference: nil, send: false)
+            // The same user, already confirmed, stays identified until the retry re-sends this identify. Only a
+            // transient failure is reported as saved; a request the server refused still fails for the app.
+            let keepsUser = identifyOffline.getIdentify?.reference == id
+            identifyOffline.identify(id: id, params: signupRequest, reference: keepsUser ? id : nil, send: false)
             identifyOffline.finishIdentify()
             DitoLogger.error(error.localizedDescription)
-            completion?(.failure(error))
+            let refused = (error as? MobileIngestError)?.isClientRejection == true
+            completion?(keepsUser && !refused ? .success(.savedLocally) : .failure(error))
         }
     }
 }
