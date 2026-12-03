@@ -108,6 +108,9 @@ object Dito {
      * Inicializa o SDK lendo `br.com.dito.API_KEY`, `br.com.dito.API_SECRET` (opcional) e
      * `br.com.dito.HIBRID_MODE` do AndroidManifest do app host.
      *
+     * Sem `br.com.dito.API_KEY` no manifest, usa a credencial gravada pelo último [init] em código;
+     * sem nenhuma das duas, lança [RuntimeException].
+     *
      * @param context Contexto da aplicação Android
      * @param options Configurações opcionais do SDK (debug, retry, etc.)
      */
@@ -126,7 +129,8 @@ object Dito {
                 configureTracker(context, options, resolvedApiKey, resolvedApiSecret, resolvedHibridMode)
             resolvedApiKey.isNotEmpty() ->
                 configureTrackerXApiKey(context, options, resolvedApiKey, resolvedHibridMode)
-            else ->
+            // As bridges (React Native, Flutter) chegam aqui sem chave no manifest: usam a do último init em código.
+            !configureFromStoredCredential(context, options) ->
                 throw RuntimeException("É preciso configurar API_KEY no AndroidManifest.")
         }
     }
@@ -177,17 +181,26 @@ object Dito {
             init(context, null)
             return
         }
-        val stored = DitoCredentialStore.load(context) ?: return
+        configureFromStoredCredential(context, null)
+    }
+
+    /** Monta o Tracker com a credencial do último [init] em código; `false` se não há nenhuma gravada. */
+    // No mesmo lock do init em código, que grava a credencial antes de montar o Tracker: a lida aqui é
+    // sempre a do último init, e um init que chega depois monta o dele por cima.
+    @Synchronized
+    private fun configureFromStoredCredential(context: Context, options: Options?): Boolean {
+        val stored = DitoCredentialStore.load(context) ?: return false
         this.applicationContext = context.applicationContext
         val hibridMode = resolveHibridMode(context)
         if (stored.hashedSecret.isEmpty()) {
-            configureTrackerXApiKey(context, null, stored.apiKey, hibridMode)
-            return
+            configureTrackerXApiKey(context, options, stored.apiKey, hibridMode)
+            return true
         }
         this.apiKey = stored.apiKey
         this.apiSecret = stored.hashedSecret
         this.hibridMode = hibridMode
-        configureLegacyTracker(context, null, stored.apiKey, stored.hashedSecret)
+        configureLegacyTracker(context, options, stored.apiKey, stored.hashedSecret)
+        return true
     }
 
     private fun resolveManifestApiKey(context: Context): String {

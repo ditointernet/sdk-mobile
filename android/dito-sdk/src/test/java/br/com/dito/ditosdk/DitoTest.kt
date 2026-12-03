@@ -299,6 +299,34 @@ class DitoTest {
     }
 
     @Test
+    fun `init without manifest key should use the stored mobile key, as the bridges call it`() {
+        DitoCredentialStore.save(context, StoredCredential("stored-key", ""))
+
+        Dito.init(context, null)
+
+        assertThat(Dito.isInitialized()).isTrue()
+        assertThat(currentSignature()).isEqualTo("x-api-key:stored-key:${context.packageName}")
+    }
+
+    @Test
+    fun `init without manifest key should use the stored legacy hash`() {
+        DitoCredentialStore.save(context, StoredCredential("key", "hashed"))
+
+        Dito.init(context, null)
+
+        assertThat(Dito.isInitialized()).isTrue()
+        assertThat(currentSignature()).isEqualTo("legacy:key:hashed:${context.packageName}")
+    }
+
+    @Test
+    fun `init without manifest key and without stored credential should still throw`() {
+        assertFailsWith<RuntimeException> { Dito.init(context, null) }
+
+        assertThat(Dito.isInitialized()).isFalse()
+        assertThat(currentSignature()).isNull()
+    }
+
+    @Test
     fun `background init that read the previous key should not replace the tracker of a newer init`() {
         DitoCredentialStore.save(context, StoredCredential("brand-a-key", ""))
         val loading = CountDownLatch(1)
