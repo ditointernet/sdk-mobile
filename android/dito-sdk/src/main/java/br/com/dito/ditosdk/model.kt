@@ -39,7 +39,8 @@ data class Identify(val id: String) {
 }
 
 data class Event(val action: String, val revenue: Double? = null) {
-    var createdAt: String? = Date().formatToISO()
+    // Como no iOS: null é preenchido com a hora do track(), sem alterar este objeto (o app pode reusá-lo).
+    var createdAt: String? = null
     var data: CustomData? = null
 }
 
@@ -51,6 +52,8 @@ internal data class EventOff(
     val dataJson: String?,
     val timestamp: String,
     val retry: Int,
+    val anonymous: Boolean = false,
+    val userId: String? = null,
 )
 
 internal data class IdentifyOff(
@@ -72,6 +75,9 @@ internal data class NotificationReadOff(
     val retry: Int,
     /** `action_id` / `action_label` do clique, quando foi num botão. */
     val data: Map<String, String> = emptyMap(),
+    val logId: String = "",
+    val notificationName: String = "",
+    val timestamp: String? = null,
 )
 
 data class NotificationResult(
