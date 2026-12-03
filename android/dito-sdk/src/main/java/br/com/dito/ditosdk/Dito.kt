@@ -149,10 +149,14 @@ object Dito {
         if (context == null) throw RuntimeException("Context is not available")
         this.applicationContext = context.applicationContext
         val hibridMode = resolveHibridMode(context)
-        if (apiSecret.isNotEmpty()) {
-            configureTracker(context, options, apiKey, apiSecret, hibridMode)
-        } else {
-            configureTrackerXApiKey(context, options, apiKey, hibridMode)
+        // No mesmo lock do configureTracker: dois init em código ao mesmo tempo não deixam a chave de um
+        // com o Tracker do outro.
+        synchronized(this) {
+            if (apiSecret.isNotEmpty()) {
+                configureTracker(context, options, apiKey, apiSecret, hibridMode)
+            } else {
+                configureTrackerXApiKey(context, options, apiKey, hibridMode)
+            }
         }
     }
 
@@ -195,6 +199,7 @@ object Dito {
         }
     }
 
+    @Synchronized
     private fun configureTracker(
         options: Options?,
         signature: String,
@@ -481,8 +486,10 @@ object Dito {
         DitoDatabase.getInstance(applicationContext).ditoNotificationDao().markAsRead(id)
     }
 
+    // Com o Tracker já montado: quem vê `true` pode chamar o tracker sem pegar o lateinit vazio.
+    @Synchronized
     internal fun isInitialized(): Boolean =
-        ::apiKey.isInitialized && apiKey.isNotEmpty() && ::apiSecret.isInitialized
+        ::apiKey.isInitialized && apiKey.isNotEmpty() && ::apiSecret.isInitialized && ::tracker.isInitialized
 
     /**
      * Retorna o valor de `br.com.dito.HIBRID_MODE` usado na inicialização (default `"OFF"`).
