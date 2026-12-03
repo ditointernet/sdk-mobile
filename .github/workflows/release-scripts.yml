@@ -1,0 +1,17 @@
+name: Release Scripts
+
+on:
+  pull_request:
+    paths:
+      - 'scripts/semantic-release/**'
+      - '.github/workflows/release-scripts.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: bash scripts/semantic-release/test-release-filter.sh
