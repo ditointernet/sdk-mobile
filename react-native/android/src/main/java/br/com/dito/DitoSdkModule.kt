@@ -258,10 +258,10 @@ class DitoSdkModule(reactContext: ReactApplicationContext) :
         }
 
         /**
-         * Builds the click event from the [NotificationResult] and delivers it, or keeps it for later.
+         * Monta o evento a partir do [NotificationResult] e o entrega, ou o guarda.
          *
-         * User, `log_id` and `notification_name` come from the [NotificationResult] itself, both for
-         * a tap on a notification drawn by the SDK and for a click forwarded by [handleNotificationClick].
+         * Usuário, `log_id` e `notification_name` vêm do próprio [NotificationResult], tanto no
+         * toque em notificação desenhada pela SDK quanto no clique repassado por [handleNotificationClick].
          */
         @JvmStatic
         private fun emitNotificationClickEvent(result: NotificationResult) {
