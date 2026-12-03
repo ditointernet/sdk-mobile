@@ -158,11 +158,12 @@ object Dito {
         if (apiKey.isEmpty()) throw RuntimeException("API_KEY é obrigatório.")
         this.applicationContext = context.applicationContext
         val hibridMode = resolveHibridMode(context)
-        val hashedSecret = if (apiSecret.isEmpty()) "" else DitoSDKUtils.SHA1(apiSecret)
+        val credential = StoredCredential(apiKey, if (apiSecret.isEmpty()) "" else DitoSDKUtils.SHA1(apiSecret))
         // Gravada antes e no mesmo lock do initInBackground: um init do push que corre junto não monta
         // o Tracker com a chave anterior por cima deste.
         synchronized(this) {
-            DitoCredentialStore.save(context, StoredCredential(apiKey, hashedSecret))
+            forgetUserOfPreviousCredential(context, credential)
+            DitoCredentialStore.save(context, credential)
             if (apiSecret.isNotEmpty()) {
                 configureTracker(context, options, apiKey, apiSecret, hibridMode)
             } else {
@@ -203,6 +204,18 @@ object Dito {
         this.hibridMode = hibridMode
         configureLegacyTracker(context, options, stored.apiKey, stored.hashedSecret)
         return true
+    }
+
+    // O token e o identify confirmados valem para o aparelho inteiro, não por marca: com outra credencial,
+    // o mesmo user_id ficaria sem identify e sem token na marca nova.
+    private fun forgetUserOfPreviousCredential(context: Context, credential: StoredCredential) {
+        val previous = DitoCredentialStore.load(context) ?: return
+        if (previous == credential) return
+        AnonymousState(context.applicationContext).apply {
+            setConfirmed(null, null)
+            identifiedUserId = null
+            identifyMark = null
+        }
     }
 
     private fun resolveManifestApiKey(context: Context): String {

@@ -4,7 +4,9 @@ import android.content.Context
 import android.provider.Settings
 import androidx.test.core.app.ApplicationProvider
 import br.com.dito.ditosdk.service.MobileIngestClient
+import br.com.dito.ditosdk.tracking.AnonymousState
 import br.com.dito.ditosdk.tracking.TrackerOffline
+import com.google.common.truth.Truth.assertThat
 import io.mockk.coEvery
 import io.mockk.coVerify
 import io.mockk.every
@@ -126,4 +128,68 @@ class RuntimeQueueTest {
     }
 
     private fun Api.Request.identifies(user: String) = userId == user && activitiesList.any { it.hasIdentify() }
+
+    private fun Api.Request.registers(token: String) =
+        activitiesList.any { it.hasTokenRegister() && it.tokenRegister.token == token }
+
+    private fun capturingClient(sent: MutableList<Api.Request>): MobileIngestClient = mockk<MobileIngestClient>().also {
+        coEvery { it.activity(capture(sent)) } returns Api.Response.getDefaultInstance()
+    }
+
+    @Test
+    fun `vendedor confirmado na marca A cadastra o token e sai identificado na marca B com o mesmo user_id`() {
+        val sentA = mutableListOf<Api.Request>()
+        val sentB = mutableListOf<Api.Request>()
+        every { MobileIngestClient.withXApiKey("brand-a-key", any(), any()) } returns capturingClient(sentA)
+        every { MobileIngestClient.withXApiKey("brand-b-key", any(), any()) } returns capturingClient(sentB)
+        val state = AnonymousState(context)
+
+        Dito.init(context, "brand-a-key")
+        Dito.identify(Identify("seller-x"), null)
+        waitUntil { queue.getIdentify()?.send == true }
+        Dito.registerDevice("token-1")
+        waitUntil { state.confirmedUserId == "seller-x" && state.confirmedToken == "token-1" }
+
+        Dito.init(context, "brand-b-key")
+        Dito.identify(Identify("seller-x"), null)
+
+        waitUntil { sentB.any { it.userId == "seller-x" && it.registers("token-1") } }
+        assertThat(sentB.any { it.identifies("seller-x") }).isTrue()
+        assertThat(sentA.count { it.registers("token-1") }).isEqualTo(1)
+        waitUntil { state.confirmedUserId == "seller-x" && state.identifiedUserId == "seller-x" }
+    }
+
+    @Test
+    fun `initialize com a mesma credencial nao zera o usuario nem o token confirmados`() {
+        every { MobileIngestClient.withXApiKey(any(), any(), any()) } returns okClient()
+        val state = AnonymousState(context)
+        Dito.init(context, "brand-a-key")
+        state.setConfirmed("seller-x", "token-1")
+        state.identifiedUserId = "seller-x"
+        state.identifyMark = "device-1|versao"
+
+        Dito.init(context, "brand-a-key")
+
+        assertThat(listOf(state.confirmedUserId, state.confirmedToken)).containsExactly("seller-x", "token-1").inOrder()
+        assertThat(state.identifiedUserId).isEqualTo("seller-x")
+        assertThat(state.identifyMark).isEqualTo("device-1|versao")
+    }
+
+    @Test
+    fun `initialize com outra credencial zera o usuario, o token confirmado e o identify anonimo`() {
+        every { MobileIngestClient.withXApiKey(any(), any(), any()) } returns okClient()
+        val state = AnonymousState(context)
+        Dito.init(context, "brand-a-key")
+        state.lastToken = "token-1"
+        state.setConfirmed("seller-x", "token-1")
+        state.identifiedUserId = "seller-x"
+        state.identifyMark = "device-1|versao"
+
+        Dito.init(context, "brand-b-key")
+
+        assertThat(listOf(state.confirmedUserId, state.confirmedToken)).containsExactly(null, null)
+        assertThat(state.identifiedUserId).isNull()
+        assertThat(state.identifyMark).isNull()
+        assertThat(state.lastToken).isEqualTo("token-1")
+    }
 }
