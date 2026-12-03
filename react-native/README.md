@@ -110,20 +110,20 @@ try {
 ```typescript
 static async initialize(options: {
   apiKey: string;
-  apiSecret: string;
+  apiSecret?: string;
 }): Promise<void>
 ```
 
 **Parâmetros**:
 | Nome | Tipo | Obrigatório | Descrição |
 |------|------|-------------|-----------|
-| apiKey | string | Sim | Chave API fornecida pela Dito |
-| apiSecret | string | Sim | Segredo API fornecido pela Dito |
+| apiKey | string | Sim | Chave API fornecida pela Dito, ou a chave móvel quando `apiSecret` não é informado |
+| apiSecret | string | Não | Segredo API fornecido pela Dito; sem ele, a SDK inicializa no modo chave móvel |
 
 **Retorno**: `Promise<void>`
 
 **Possíveis Erros**:
-- `DitoError` com código `INVALID_PARAMETERS`: Se `apiKey` ou `apiSecret` forem null ou vazios
+- `DitoError` com código `INVALID_PARAMETERS`: Se `apiKey` for null ou vazio, ou se `apiSecret` for informado vazio
 - `DitoError` com código `INITIALIZATION_FAILED`: Se a inicialização falhar
 - `DitoError` com código `INVALID_CREDENTIALS`: Se as credenciais forem inválidas
 
@@ -138,6 +138,8 @@ try {
   console.error('Failed to initialize:', error.message);
 }
 ```
+
+**Modo chave móvel**: `initialize({ apiKey })` sem `apiSecret` (ou com `apiSecret: undefined`) não dá erro: a `apiKey` vai como chave móvel (`X-Api-Key`) junto com o bundle id do app, no Android e no iOS. No iOS, o initialize só com a chave móvel passa a funcionar a partir desta versão. Atenção: se o seu app monta o `apiSecret` a partir de uma variável de ambiente e ela faltar no build, o initialize entra nesse modo sem avisar.
 
 **Notas**:
 - Deve ser chamado apenas uma vez durante o ciclo de vida do app
