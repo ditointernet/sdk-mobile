@@ -6,12 +6,11 @@ on:
     tags:
       - 'flutter-v*'
 
+# Só o job `publish` ganha mais que leitura: ele cria o GitHub Release e pede o token
+# OIDC do pub.dev. O `build` roda código de dependências (pub get, analyze, test) e por
+# isso não consegue gerar um token de publish.
 permissions:
-  contents: write
-  # O pub.dev autentica o publish pelo token OIDC do GitHub Actions (automated
-  # publishing), sem segredo de conta pessoal. Configurado em pub.dev → dito_sdk →
-  # Admin: repo ditointernet/sdk-mobile, tag flutter-v{{version}}, environment production.
-  id-token: write
+  contents: read
 
 # Precisa ser a mesma versão de `.github/workflows/flutter.yml`: publicar numa versão
 # de Flutter diferente da que validou o PR é como o pub.dev recebe um pacote que nunca
@@ -24,34 +23,32 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  release:
+  build:
     runs-on: ubuntu-latest
-    # O pub.dev só aceita o token de um job neste environment (exigido na config dele).
-    environment: production
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+      tag: ${{ steps.version.outputs.tag }}
     steps:
       - uses: actions/checkout@v4
-        with:
-          fetch-tags: true
-          fetch-depth: 0
 
+      # O pub.dev só aceita um token OIDC emitido para refs/tags/flutter-v{{version}}.
+      # Rodando numa branch, o token sai com refs/heads/... e o upload é recusado no
+      # fim do job, então a falha vem aqui, antes de gastar o build.
       - name: Extract version from tag
         id: version
         run: |
-          if [[ "${GITHUB_REF}" == refs/tags/* ]]; then
-            TAG="${GITHUB_REF_NAME}"
-            echo "🏷️  Using tag from push event: $TAG"
-          else
-            TAG=$(git tag -l "flutter-v*" | sort -V | tail -n 1)
-            if [ -z "$TAG" ]; then
-              echo "❌ No flutter-v* tags found"
-              exit 1
-            fi
-            echo "🏷️  Using latest Flutter tag: $TAG"
+          if [[ "${GITHUB_REF}" != refs/tags/flutter-v* ]]; then
+            echo "❌ Release Flutter precisa rodar numa tag flutter-vX.Y.Z, não em ${GITHUB_REF}."
+            echo "   Rode: gh workflow run release-flutter.yml --ref flutter-vX.Y.Z"
+            echo "   (na UI: Run workflow → Use workflow from → Tags → flutter-vX.Y.Z)"
+            exit 1
           fi
 
+          TAG="${GITHUB_REF_NAME}"
           VERSION="${TAG#flutter-v}"
           echo "version=$VERSION" >> "$GITHUB_OUTPUT"
           echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+          echo "🏷️  Tag: $TAG"
           echo "📦 Version: $VERSION"
 
       - name: Validate version matches tag
@@ -70,17 +67,6 @@ jobs:
           fi
 
           echo "✅ Version validated: $TAG_VERSION"
-
-      - name: Extract changelog
-        id: changelog
-        run: |
-          CHANGELOG_OUTPUT="$(./scripts/extract-changelog.sh flutter/CHANGELOG.md)"
-          CHANGELOG="$(echo "$CHANGELOG_OUTPUT" | tail -n +2)"
-          {
-            echo 'changelog<<EOF'
-            echo "$CHANGELOG"
-            echo EOF
-          } >> "$GITHUB_OUTPUT"
 
       - name: Set up Flutter
         uses: subosito/flutter-action@v2
@@ -108,11 +94,52 @@ jobs:
           cd flutter
           flutter test
 
-      # Pede o token OIDC ao GitHub e o registra no pub como PUB_TOKEN. Fica logo antes
-      # do publish porque o token dura poucos minutos. O `flutter pub publish` lê o mesmo
-      # registro de tokens do Dart, então o Flutter fixado acima continua publicando.
+  publish:
+    needs: build
+    runs-on: ubuntu-latest
+    # O pub.dev só aceita o token de um job neste environment (exigido na config dele).
+    environment: production
+    permissions:
+      contents: write
+      # O pub.dev autentica o publish pelo token OIDC do GitHub Actions (automated
+      # publishing), sem segredo de conta pessoal. Configurado em pub.dev → dito_sdk →
+      # Admin: repo ditointernet/sdk-mobile, tag flutter-v{{version}}, environment production.
+      id-token: write
+    env:
+      VERSION: ${{ needs.build.outputs.version }}
+      TAG: ${{ needs.build.outputs.tag }}
+    steps:
+      # Actions fixadas por SHA neste job: ele consegue gerar um token de publish do
+      # dito_sdk, então uma tag de action movida não pode trocar o código que roda aqui.
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          # extract-changelog.sh lê as tags flutter-v* e o histórico.
+          fetch-tags: true
+          fetch-depth: 0
+
+      - name: Set up Flutter
+        uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2 # v2.23.0
+        with:
+          channel: 'stable'
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+
+      - name: Configure Flutter
+        run: |
+          flutter config --no-analytics
+          flutter config --no-cli-animations
+
+      - name: Install dependencies
+        run: |
+          cd flutter
+          flutter pub get
+
+      # Usado só para pedir o token OIDC ao GitHub e registrá-lo como PUB_TOKEN
+      # (`dart pub token add`); o `dart` que ele instala não é chamado depois. O
+      # publish roda pelo `flutter`, que usa o Dart embutido no Flutter fixado acima, e
+      # lê o mesmo registro de tokens. Fica logo antes do publish porque o token dura
+      # poucos minutos.
       - name: Set up pub.dev OIDC token
-        uses: dart-lang/setup-dart@v1
+        uses: dart-lang/setup-dart@2286a0c042b44434fe26d292bbce8d34f7ec662b # v1.8.2
 
       - name: Publish Flutter
         # Sem token, o pub cai no login interativo e espera para sempre (foi o que
@@ -121,17 +148,16 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GITHUB_ACTOR: ${{ github.actor }}
-          VERSION_NAME: ${{ steps.version.outputs.version }}
+          VERSION_NAME: ${{ env.VERSION }}
         run: |
           echo "📦 Publishing Flutter SDK version: $VERSION_NAME"
-          echo "🏷️  Tag: ${{ steps.version.outputs.tag }}"
+          echo "🏷️  Tag: $TAG"
           echo "📄 pubspec.yaml version: $(sed -nE 's/^version:[[:space:]]+([^[:space:]]+).*/\1/p' flutter/pubspec.yaml | head -n 1)"
           echo ""
           ./scripts/publish-all.sh flutter
 
       - name: Verify publication
         run: |
-          VERSION="${{ steps.version.outputs.version }}"
           echo "⏳ Waiting for pub.dev to index version $VERSION..."
           sleep 30
 
@@ -143,15 +169,17 @@ jobs:
             echo "⚠️  Version not yet visible on pub.dev (may take a few minutes to index)"
           fi
 
+      # As notas vão por arquivo, não interpoladas no script: o texto vem de mensagens
+      # de commit e este job tem permissão de escrita e de publish.
       - name: Create GitHub Release
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          TAG="${{ steps.version.outputs.tag }}"
           if gh release view "$TAG" >/dev/null 2>&1; then
             echo "✅ Release already exists, skipping"
             exit 0
           fi
+          ./scripts/extract-changelog.sh flutter/CHANGELOG.md | tail -n +2 > "$RUNNER_TEMP/notes.md"
           gh release create "$TAG" \
-            --title "Flutter ${{ steps.version.outputs.version }}" \
-            --notes "${{ steps.changelog.outputs.changelog }}"
+            --title "Flutter $VERSION" \
+            --notes-file "$RUNNER_TEMP/notes.md"
