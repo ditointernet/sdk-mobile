@@ -92,6 +92,15 @@ A chave gravada fica nas SharedPreferences `br.com.dito.ditosdk.credential`. Par
 </full-backup-content>
 ```
 
-`Dito.clearStoredCredential(context)` apaga a credencial gravada. Um `Dito.init` em código com chave diferente da gravada também zera o token e o identify confirmados: o próximo `identify` reenvia o token na marca nova. A troca só da chave do `AndroidManifest` não passa por esse zeramento.
+`Dito.clearStoredCredential(context)` apaga a credencial gravada. Um `Dito.init` em código com chave diferente da gravada também zera o token e o identify confirmados. A troca só da chave do `AndroidManifest` não passa por esse zeramento.
+
+### Limite: troca de marca no mesmo aparelho
+
+A SDK não descadastra o token da marca anterior. O app que troca de marca em tempo de execução faz isso sozinho, só quando a marca muda (não no `logout` nem na troca de usuário da mesma marca):
+
+1. compara a chave nova com a chave anterior, que o próprio app guarda no aparelho;
+2. se mudou, chama `Dito.unregisterDevice(token)` com a SDK ainda na chave anterior e espera o callback. O `Dito.init` com outra chave fecha a SDK em uso e cancela um envio que ainda não terminou. Se o callback vier com erro (sem rede, por exemplo), o descadastro não é reenviado e o token continua cadastrado na marca anterior;
+3. chama `Dito.init` com a chave nova e depois `Dito.identify`;
+4. chama `Dito.registerDevice(token)` de novo. O `unregisterDevice` apaga o último token guardado, então o `identify` na marca nova não o reenvia sozinho.
 
 Para quem atualiza a partir desta versão, a fila e o identify gravados antes dela contam como da chave em uso.
