@@ -4,7 +4,7 @@
 # React Native no modo local), mas versões novas saem só pelo SwiftPM. Não tente `pod trunk push`.
 Pod::Spec.new do |s|
   s.name             = 'DitoSDK'
-  s.version          = '3.7.0'
+  s.version          = '3.8.0'
   s.summary          = 'SDK iOS para rastrear eventos, identificar usuários e sincronizar dados com o Dito CRM'
   s.homepage         = 'https://github.com/ditointernet/sdk-mobile'
   s.license          = { :type => 'MIT', :file => 'LICENSE' }
