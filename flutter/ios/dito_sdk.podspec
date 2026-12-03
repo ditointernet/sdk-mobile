@@ -18,11 +18,12 @@ Dito iOS SDK Plugin for Flutter
   s.source           = { :path => '.' }
   s.source_files = 'Classes/**/*'
   s.dependency 'Flutter'
-  # O push rico (E4) entra na 3.5.0, que é a versão do DitoSDK.podspec na raiz. A restrição
-  # fica em `~> 3.5` — major.minor, não major.minor.patch — para que um patch do SDK nativo
-  # não exija uma release do plugin para ser instalável. Quem mexer aqui: a versão pedida
-  # tem que existir no repositório, senão nem o modo local resolve. Isso é verificado em CI
-  # por scripts/check-version-pins.sh, e `bump-version.sh` move esta linha junto com o iOS.
+  # O DitoSDK vem do trunk do CocoaPods, que ficou somente leitura em 2026-12-02 com a 3.7.0
+  # como última versão. Por isso a restrição fica parada em `~> 3.7` e `bump-version.sh` não
+  # mexe mais nela: um piso maior pediria uma versão que só existe no SwiftPM, e o
+  # `pod install` do app integrador não resolveria. Ela só muda quando o plugin passar a
+  # resolver o DitoSDK por outro caminho (SwiftPM). scripts/check-version-pins.sh confere em
+  # CI que a versão do repositório satisfaz esta restrição.
   #
   # A NSE do app integrador linka o pod separado `DitoSDKNotificationService`, no target da
   # extension. Ele não entra aqui: uma app extension não pode linkar o Flutter.
