@@ -11,6 +11,8 @@ import br.com.dito.ditosdk.IdentifyOff
 import br.com.dito.ditosdk.NotificationReadOff
 import br.com.dito.ditosdk.service.ActivityMapper
 import br.com.dito.ditosdk.service.MobileIngestClientInterface
+import com.connectrpc.Code
+import com.connectrpc.ConnectException
 import com.google.common.truth.Truth.assertThat
 import io.mockk.coEvery
 import io.mockk.coVerify
@@ -23,6 +25,7 @@ import kotlinx.coroutines.test.TestCoroutineScheduler
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.advanceUntilIdle
+import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.cancel
 import mobileingest.v1.Api
@@ -33,7 +36,6 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.shadows.ShadowLog
 import br.com.dito.ditosdk.utils.formatToISO
-import java.io.IOException
 import java.util.Date
 import java.util.concurrent.TimeUnit
 
@@ -462,7 +464,7 @@ class TrackerRetryTest {
             if (request.activitiesList.any { it.hasTokenRegister() }) delay(registerLatency)
             if (request.activitiesList.any { it.hasIdentify() }) delay(identifyLatency)
             if (request.activitiesList.any { it.hasTokenPing() }) delay(pingLatency)
-            if (!online) throw IOException("offline")
+            if (!online) throw ConnectException(Code.UNAVAILABLE, "offline")
             requests += request
             Api.Response.getDefaultInstance()
         }
@@ -532,6 +534,42 @@ class TrackerRetryTest {
         val activities = setup.requests.map { it.activitiesList.single() }
         assertThat(activities.map { it.hasTokenRegister() to it.hasTokenPing() })
             .containsExactly(true to false, false to true).inOrder()
+    }
+
+    @Test
+    fun `token register always refused should respect the queue backoff and go out once accepted`() = testScope.runTest {
+        val setup = tokenSetup()
+        setup.tracker.setTrackerRetry(setup.retry)
+        var accepting = false
+        var refused = 0
+        coEvery { mockClient.activity(any()) } coAnswers {
+            val request = firstArg<Api.Request>()
+            if (!accepting && request.activitiesList.any { it.hasTokenRegister() }) {
+                refused++
+                throw ConnectException(Code.UNAVAILABLE, "recusado")
+            }
+            setup.requests += request
+            Api.Response.getDefaultInstance()
+        }
+
+        setup.tracker.registerToken("T1")
+        runCurrent()
+        val refusedLive = refused
+        repeat(10) {
+            setup.retry.uploadEvents()
+            advanceTimeBy(1_000)
+        }
+        val refusedInBackoff = refused
+        advanceTimeBy(TrackerRetry.BACKOFF_MS)
+        val refusedAfterBackoff = refused
+        accepting = true
+        setup.retry.uploadEvents()
+        advanceUntilIdle()
+
+        assertThat(refusedLive).isEqualTo(2)
+        assertThat(refusedInBackoff).isEqualTo(2)
+        assertThat(refusedAfterBackoff).isEqualTo(3)
+        assertThat(tokenActivities(setup.requests)).containsExactly("register:T1")
     }
 
     private fun tokenActivities(requests: List<Api.Request>): List<String> =

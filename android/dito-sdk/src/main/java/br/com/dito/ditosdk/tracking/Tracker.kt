@@ -256,16 +256,19 @@ internal class Tracker(
         }
     }
 
-    internal suspend fun registerLastToken(userId: String) {
-        val token = anonymousState.lastToken ?: return
+    /** `false` se o token pendente não saiu: a fila conta como falha da passada e respeita a espera. */
+    internal suspend fun registerLastToken(userId: String): Boolean {
+        val token = anonymousState.lastToken ?: return true
         val confirmed = synchronized(idLock) {
             anonymousState.confirmedUserId == userId && anonymousState.confirmedToken == token
         }
-        if (confirmed) return
-        try {
+        if (confirmed) return true
+        return try {
             registerFor(userId, token)
+            true
         } catch (e: Exception) {
-            Log.e("Tracker", "Falha ao reenviar o token após o identify.", e)
+            Log.e("Tracker", "Falha ao reenviar o token.", e)
+            false
         }
     }
 
@@ -284,6 +287,8 @@ internal class Tracker(
             } catch (e: Exception) {
                 if (debug) Log.d("Tracker", "registerToken error: $e", e)
                 callback?.invoke(null, e)
+                // O token que falhou sai na próxima passada da fila.
+                trackerRetry?.uploadEvents()
             }
         }
     }

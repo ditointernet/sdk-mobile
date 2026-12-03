@@ -133,8 +133,8 @@ internal class TrackerRetry(
         val eventsFailed = checkEvent(identifyFailedFor, held)
         val clicksFailed = checkNotificationRead()
         val heldFailed = identifyFailedFor != null && settleHeld(held, identifyFailedFor)
-        checkToken()
-        return heldFailed || eventsFailed || clicksFailed
+        val tokenFailed = checkToken()
+        return heldFailed || eventsFailed || clicksFailed || tokenFailed
     }
 
     fun close() {
@@ -181,11 +181,14 @@ internal class TrackerRetry(
         }
     }
 
-    // O token só sai com o identify do usuário já aceito; senão quem reenvia é o checkIdentify.
-    private suspend fun checkToken() {
-        val userId = tracker.awaitId() ?: return
+    /**
+     * O token só sai com o identify do usuário já aceito; senão quem reenvia é o checkIdentify.
+     * `true` se o reenvio falhou: conta como falha da passada, e a espera limita as tentativas.
+     */
+    private suspend fun checkToken(): Boolean {
+        val userId = tracker.awaitId() ?: return false
         val stored = tracker.readIdentify()
-        if (stored?.id == userId && stored.send) tracker.registerLastToken(userId)
+        return stored?.id == userId && stored.send && !tracker.registerLastToken(userId)
     }
 
     /**
