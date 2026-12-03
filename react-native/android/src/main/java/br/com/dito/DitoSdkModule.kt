@@ -127,11 +127,13 @@ class DitoSdkModule(reactContext: ReactApplicationContext) :
         private var ditoInitialized: Boolean = false
 
         /**
-         * Tenta inicializar a SDK pelo manifest e diz se ela está pronta para uso.
+         * Tenta inicializar a SDK e diz se ela está pronta para uso.
          *
-         * Sem `API_KEY` no manifest (app que só chama `DitoSdk.initialize` do JavaScript) o
-         * `Dito.init` lança quando o push chega com o app fechado. Quem chama precisa parar
-         * aí: seguir para a SDK acessaria o `tracker` ainda não inicializado e derrubaria o app.
+         * O `Dito.init` usa a `API_KEY` do manifest ou, sem ela, a chave do último
+         * `DitoSdk.initialize` do JavaScript, que fica gravada no aparelho. Ele só lança quando
+         * não há nenhuma das duas, como num push com o app fechado antes do primeiro `initialize`.
+         * Quem chama precisa parar aí: seguir para a SDK acessaria o `tracker` ainda não
+         * inicializado e derrubaria o app.
          */
         private fun ensureInitialized(context: Context): Boolean {
             installClickDataListener()
