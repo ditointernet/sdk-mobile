@@ -24,24 +24,26 @@ struct DitoTrackOffline {
         self.identifyOffline.setIdentityCompletionClosure{closure()}
     }
 
-    func track(event: DitoEventRequest) {
+    /// `userId`: the confirmed user when the event was tracked; nil when anonymous or the identify is unconfirmed
+    /// (sent with the user current at retry).
+    func track(event: DitoEventRequest, anonymous: Bool = false, userId: String? = nil) {
 
         if self.identifyOffline.getSavingState {
             self.identifyOffline.setIdentityCompletionClosure{
-                self.completeTrack(event: event)
+                self.completeTrack(event: event, anonymous: anonymous, userId: userId)
             }
         } else {
-            self.completeTrack(event: event)
+            self.completeTrack(event: event, anonymous: anonymous, userId: userId)
         }
     }
 
-    func completeTrack(event: DitoEventRequest) {
+    func completeTrack(event: DitoEventRequest, anonymous: Bool = false, userId: String? = nil) {
         Self.persistenceQueue.async {
             guard let json = event.toString, !json.isEmpty else {
                 DitoLogger.error("Track offline: falha ao serializar DitoEventRequest")
                 return
             }
-            self.trackDataManager.save(event: json)
+            self.trackDataManager.save(event: json, anonymous: anonymous, userId: anonymous ? nil : userId)
         }
     }
 
@@ -49,8 +51,16 @@ struct DitoTrackOffline {
         return identifyOffline.getIdentify?.reference
     }
 
+    var identityState: DitoIdentityState {
+        identifyOffline.identityState
+    }
+
     var offlinePersistedTracks: [OfflinePersistedTrack] {
         trackDataManager.fetchOfflinePersistedTracks()
+    }
+
+    func persistedTracks(anonymous: Bool) -> [OfflinePersistedTrack] {
+        trackDataManager.fetchOfflinePersistedTracks(anonymous: anonymous)
     }
 
     func update(id: NSManagedObjectID, event: DitoEventRequest, retry: Int16) {

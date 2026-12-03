@@ -5,6 +5,7 @@ import UIKit
 struct ActivityMapper {
     private let deviceOsVersion: String
     private let deviceModel: String
+    let sdkVersion = Bundle(for: Dito.self).infoDictionary?["CFBundleShortVersionString"] as? String ?? ""
 
     init() {
         deviceOsVersion = UIDevice.current.systemVersion
@@ -33,6 +34,20 @@ struct ActivityMapper {
         return activity
     }
 
+    func mapAnonymousIdentify() -> Mobileingest_V1_Activity {
+        var identify = Mobileingest_V1_IdentifyActivity()
+        identify.customData = customDataFromStrings([
+            "device_model": deviceModel,
+            "sdk_version": sdkVersion,
+        ])
+        var activity = Mobileingest_V1_Activity()
+        activity.id = UUID().uuidString
+        activity.type = .activityIdentify
+        activity.identify = identify
+        activity.timestamp = nowTimestamp()
+        return activity
+    }
+
     func mapFromDitoEvent(_ event: DitoEvent) -> Mobileingest_V1_Activity {
         var track = Mobileingest_V1_Activity.TrackActivity()
         track.event = event.action ?? ""
@@ -46,7 +61,7 @@ struct ActivityMapper {
         activity.id = UUID().uuidString
         activity.type = .activityTrack
         activity.track = track
-        activity.timestamp = nowTimestamp()
+        activity.timestamp = eventTimestamp(event.createdAt)
         return activity
     }
 
@@ -77,16 +92,69 @@ struct ActivityMapper {
         buildPushClickActivity(
             notificationId: req.data.notification,
             identifier: req.data.identifier,
-            data: req.data.clickCustomData
+            data: req.data.clickCustomData,
+            logId: req.data.logId,
+            notificationName: req.data.notificationName,
+            clickedAt: req.clickedAt
         )
     }
 
     func mapNotificationClick(
         notificationId: String,
         identifier: String,
-        data: [String: String] = [:]
+        data: [String: String] = [:],
+        logId: String = "",
+        notificationName: String = "",
+        clickedAt: String? = nil
     ) -> Mobileingest_V1_Activity {
-        buildPushClickActivity(notificationId: notificationId, identifier: identifier, data: data)
+        buildPushClickActivity(
+            notificationId: notificationId,
+            identifier: identifier,
+            data: data,
+            logId: logId,
+            notificationName: notificationName,
+            clickedAt: clickedAt
+        )
+    }
+
+    /// `receivedAt` is the ISO arrival time; nil falls back to send time.
+    func mapPushReceipt(
+        notificationId: String,
+        logId: String,
+        notificationName: String,
+        identifier: String,
+        token: String,
+        receivedAt: String?
+    ) -> Mobileingest_V1_Activity {
+        var receipt = Mobileingest_V1_Activity.TrackPushReceiptActivity()
+        receipt.notification = notificationInfo(
+            notificationId: notificationId,
+            logId: logId,
+            notificationName: notificationName,
+            identifier: identifier
+        )
+        receipt.data = customDataFromStrings(["token": token])
+        var activity = Mobileingest_V1_Activity()
+        activity.id = UUID().uuidString
+        activity.type = .activityTrack
+        activity.trackPushReceipt = receipt
+        activity.timestamp = eventTimestamp(receivedAt)
+        return activity
+    }
+
+    private func notificationInfo(
+        notificationId: String,
+        logId: String,
+        notificationName: String,
+        identifier: String
+    ) -> Mobileingest_V1_NotificationInfo {
+        var info = Mobileingest_V1_NotificationInfo()
+        info.notificationID = notificationId
+        info.dispatchID = logId
+        info.name = notificationName
+        info.identifier = identifier
+        info.channel = "mobile"
+        return info
     }
 
     /// Builds the `click-notification` activity.
@@ -97,19 +165,25 @@ struct ActivityMapper {
     private func buildPushClickActivity(
         notificationId: String,
         identifier: String,
-        data: [String: String] = [:]
+        data: [String: String],
+        logId: String,
+        notificationName: String,
+        clickedAt: String?
     ) -> Mobileingest_V1_Activity {
-        var notifInfo = Mobileingest_V1_NotificationInfo()
-        notifInfo.notificationID = notificationId
-        notifInfo.identifier = identifier
         var click = Mobileingest_V1_Activity.TrackPushClickActivity()
-        click.notification = notifInfo
+        click.notification = notificationInfo(
+            notificationId: notificationId,
+            logId: logId,
+            notificationName: notificationName,
+            identifier: identifier
+        )
         click.data = customDataFromStrings(data)
         var activity = Mobileingest_V1_Activity()
         activity.id = UUID().uuidString
         activity.type = .activityTrack
         activity.trackPushClick = click
-        activity.timestamp = nowTimestamp()
+        // Tap time, also when the click is resent from the offline queue.
+        activity.timestamp = eventTimestamp(clickedAt)
         return activity
     }
 
@@ -125,20 +199,22 @@ struct ActivityMapper {
         return result
     }
 
-    func buildRequest(userId: String, activities: [Mobileingest_V1_Activity]) -> Mobileingest_V1_Request {
+    func buildRequest(userId: String, activities: [Mobileingest_V1_Activity]) throws -> Mobileingest_V1_Request {
+        let deviceId = DeviceIdProvider.get()
+        guard !deviceId.isEmpty else { throw DeviceIdUnavailableError() }
         var request = Mobileingest_V1_Request()
         request.activities = activities
         request.userID = userId
-        request.device = buildDeviceInfo()
+        request.device = buildDeviceInfo(deviceId: deviceId)
         request.sdk = buildSDKInfo()
         request.app = buildAppInfo()
         return request
     }
 
-    private func buildDeviceInfo() -> Mobileingest_V1_DeviceInfo {
+    private func buildDeviceInfo(deviceId: String) -> Mobileingest_V1_DeviceInfo {
         var info = Mobileingest_V1_DeviceInfo()
         info.os = .ios
-        info.deviceID = DeviceIdProvider.get()
+        info.deviceID = deviceId
         info.osVersion = deviceOsVersion
         info.deviceModel = deviceModel
         return info
@@ -146,7 +222,7 @@ struct ActivityMapper {
 
     private func buildSDKInfo() -> Mobileingest_V1_SDKInfo {
         var sdk = Mobileingest_V1_SDKInfo()
-        sdk.version = Bundle(for: Dito.self).infoDictionary?["CFBundleShortVersionString"] as? String ?? ""
+        sdk.version = sdkVersion
         sdk.lang = "swift"
         return sdk
     }
@@ -162,6 +238,19 @@ struct ActivityMapper {
     private func nowTimestamp() -> Google_Protobuf_Timestamp {
         let now = Date()
         return Google_Protobuf_Timestamp(date: now)
+    }
+
+    private static let createdAtFormatter: DateFormatter = {
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.dateFormat = "yyyy-MM-dd'T'HH:mm:ssZ"
+        return formatter
+    }()
+
+    private func eventTimestamp(_ createdAt: String?) -> Google_Protobuf_Timestamp {
+        // Older queued rows carry only "yyyy-MM-dd": must fall back to now, not midnight.
+        guard let createdAt, let date = Self.createdAtFormatter.date(from: createdAt) else { return nowTimestamp() }
+        return Google_Protobuf_Timestamp(date: date)
     }
 
     private func customDataFromJson(_ json: String) -> [String: Mobileingest_V1_CustomData] {
@@ -191,5 +280,31 @@ struct ActivityMapper {
             result[key] = cd
         }
         return result
+    }
+}
+
+struct DeviceIdUnavailableError: LocalizedError {
+    var errorDescription: String? {
+        "device_id indisponível (falha ao ler o Keychain)"
+    }
+}
+
+extension MobileIngestClientProtocol {
+    func sendAnonymous(
+        _ activities: [Mobileingest_V1_Activity],
+        mapper: ActivityMapper
+    ) async throws {
+        let deviceId = DeviceIdProvider.get()
+        guard !deviceId.isEmpty else { throw DeviceIdUnavailableError() }
+        let mark = ["device_id": deviceId, "sdk_version": mapper.sdkVersion]
+        let withIdentify = UserDefaults.anonymousIdentifyMark != mark
+        let request = try mapper.buildRequest(
+            userId: "",
+            activities: withIdentify ? [mapper.mapAnonymousIdentify()] + activities : activities
+        )
+        _ = try await activity(request)
+        if withIdentify {
+            UserDefaults.anonymousIdentifyMark = mark
+        }
     }
 }
