@@ -48,7 +48,7 @@ apply plugin: "com.android.library"
 apply plugin: "kotlin-android"
 
 android {
-    namespace = "br.com.dito.ditosdk"
+    namespace = "br.com.dito.ditosdk.flutter"
 
     compileSdk = 36
 
