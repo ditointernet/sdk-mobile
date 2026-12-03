@@ -261,7 +261,9 @@ internal class TrackerRetry(
 
     private fun dropStaleWaiting(rows: List<EventOff>) {
         val cutoff = System.currentTimeMillis() - TimeUnit.DAYS.toMillis(MAX_OTHER_KEY_WAIT_DAYS)
-        val stale = rows.filter { (parseISO(it.timestamp)?.time ?: cutoff) < cutoff }
+        // A hora do evento pode ser bem anterior à entrada na fila (createdAt do app); ela só vale na linha
+        // gravada antes da coluna queuedAt.
+        val stale = rows.filter { (it.queuedAt ?: parseISO(it.timestamp)?.time ?: cutoff) < cutoff }
         stale.forEach { trackerOffline.delete(it.id, "Event") }
         if (stale.isNotEmpty()) {
             Log.w("TrackerRetry", "${stale.size} evento(s) de outra chave sem usuário descartado(s) da fila.")
@@ -389,7 +391,10 @@ internal class TrackerRetry(
         /** Idade máxima de um evento na fila enquanto não há device_id. */
         const val MAX_QUEUE_AGE_DAYS_WITHOUT_DEVICE_ID = 30L
 
-        /** Idade máxima, pela hora do evento, de um evento de outra chave sem usuário parado na fila. */
+        /**
+         * Tempo máximo, desde a entrada na fila, de um evento de outra chave sem usuário parado nela;
+         * na linha anterior à coluna `queuedAt`, conta da hora do evento.
+         */
         const val MAX_OTHER_KEY_WAIT_DAYS = 30L
     }
 }

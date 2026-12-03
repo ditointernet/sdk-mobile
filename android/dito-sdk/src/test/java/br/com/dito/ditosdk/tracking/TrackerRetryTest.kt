@@ -468,6 +468,25 @@ class TrackerRetryTest {
     }
 
     @Test
+    fun `queued event of another key without owner should count the wait from when it was queued`() = testScope.runTest {
+        captureRequests("device-1")
+        val retry = otherKeyRetry(mutableListOf())
+        val waitLimit = TimeUnit.DAYS.toMillis(TrackerRetry.MAX_OTHER_KEY_WAIT_DAYS)
+        val oldMillis = System.currentTimeMillis() - waitLimit - TimeUnit.DAYS.toMillis(1)
+        val old = Date(oldMillis).formatToISO()
+        every { trackerOffline.getAllEvents() } returns listOf(
+            EventOff(1, "old-event-just-queued", "x", null, null, old, 0, credential = BRAND_A, queuedAt = System.currentTimeMillis()),
+            EventOff(2, "queued-long-ago", "x", null, null, old, 0, credential = BRAND_A, queuedAt = oldMillis),
+        )
+
+        retry.uploadEvents()
+        advanceUntilIdle()
+
+        verify(exactly = 0) { trackerOffline.delete(1, any()) }
+        verify { trackerOffline.delete(2, "Event") }
+    }
+
+    @Test
     fun `queued event without owner should go out with the current user when its key is active again`() =
         testScope.runTest {
             val requests = captureRequests("device-1")

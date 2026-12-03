@@ -193,7 +193,7 @@ class DitoSqlHelperMigrationTest {
     }
 
     @Test
-    fun `migration 7 to 8 adds the key keeping owner, identify and click time`() {
+    fun `migration 7 to 8 adds the key and the queue time keeping owner, identify and click time`() {
         openV4Database().use { db ->
             OFFLINE_MIGRATION_4_5.migrate(db)
             OFFLINE_MIGRATION_5_6.migrate(db)
@@ -218,6 +218,7 @@ class DitoSqlHelperMigrationTest {
             val event = room.eventDao().getAll().single()
             assertThat(event.userId).isEqualTo("user1")
             assertThat(event.apiKey).isNull()
+            assertThat(event.queuedAt).isNull()
             val notification = room.notificationDao().getAll().single()
             assertThat(notification.timestamp).isEqualTo("clicked")
             assertThat(notification.hashedSecret).isNull()

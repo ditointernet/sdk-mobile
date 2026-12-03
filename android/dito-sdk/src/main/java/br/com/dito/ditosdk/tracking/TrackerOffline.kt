@@ -119,6 +119,7 @@ internal class TrackerOffline(
                     userId = userId,
                     apiKey = credential?.apiKey,
                     hashedSecret = credential?.hashedSecret,
+                    queuedAt = System.currentTimeMillis(),
                 ),
             )
         } catch (e: Exception) {
@@ -166,6 +167,7 @@ internal class TrackerOffline(
                     it.anonymous,
                     it.userId,
                     credentialOf(it.apiKey, it.hashedSecret),
+                    it.queuedAt,
                 )
             }
         } catch (e: Exception) {
