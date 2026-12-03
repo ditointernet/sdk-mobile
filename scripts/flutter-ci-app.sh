@@ -12,10 +12,11 @@
 # São esses templates que os apps dos clientes herdam.
 #
 # Variáveis opcionais:
-#   CI_APP_DIR  onde criar o app (padrão: diretório temporário). Precisa não existir.
+#   CI_APP_DIR   onde criar o app (padrão: diretório temporário). Precisa não existir.
+#   DITO_CI_SPM  "true" quando o job ligou o SPM (padrão: false, ou seja, CocoaPods).
 #
-# O SPM do iOS não é escolhido aqui: ele vem de `flutter config --enable-swift-package-manager`,
-# que o job roda antes deste script.
+# O SPM do iOS não é ligado aqui: ele vem de `flutter config --enable-swift-package-manager`,
+# que o job roda antes deste script. DITO_CI_SPM só diz ao script qual dos dois esperar.
 
 set -euo pipefail
 
@@ -31,11 +32,16 @@ esac
 repo_root="$(cd "$(dirname "$0")/.." && pwd)"
 plugin_dir="$repo_root/flutter"
 app_dir="${CI_APP_DIR:-$(mktemp -d)/dito_ci_app}"
+use_spm="${DITO_CI_SPM:-false}"
 
 fail() {
   echo "❌ $1" >&2
   exit 1
 }
+
+# Num diretório que já existe, o `flutter create` só atualiza o projeto antigo, e o build
+# testaria o template de outra versão do Flutter.
+[ ! -e "$app_dir" ] || fail "$app_dir já existe: use um diretório novo."
 
 # Pisos que o plugin declara. Um app novo nasce com valores menores, e o build falharia por
 # isso e não por um defeito do plugin.
@@ -70,9 +76,13 @@ else
   grep -q "IPHONEOS_DEPLOYMENT_TARGET = $ios_min_version;" "$pbxproj" \
     || fail "não consegui fixar IPHONEOS_DEPLOYMENT_TARGET = $ios_min_version em $pbxproj."
 
-  # Com CocoaPods, o Podfile só aparece depois do `pub add`, e nasce com a linha de
-  # plataforma comentada. Com SPM ligado e nenhum outro plugin em CocoaPods, ele pode nem
-  # existir, e aí não há o que ajustar.
+  # Com CocoaPods, o Podfile aparece no `pub add`, com a linha de plataforma comentada. Se
+  # ele faltar, o `flutter build` o criaria com o iOS 13 e o `pod install` falharia pelo piso
+  # do plugin, com um erro que esconde a causa; por isso falhar aqui. Com SPM ligado e
+  # nenhum outro plugin em CocoaPods, ele pode nem existir, e aí não há o que ajustar.
+  if [ "$use_spm" != true ] && [ ! -f ios/Podfile ]; then
+    fail "ios/Podfile não foi gerado no modo CocoaPods: o template do Flutter mudou."
+  fi
   if [ -f ios/Podfile ]; then
     sed -i.bak -E "s/^#? *platform :ios, '[0-9.]+'/platform :ios, '$ios_min_version'/" ios/Podfile
     rm -f ios/Podfile.bak

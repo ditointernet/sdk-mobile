@@ -52,11 +52,12 @@ jobs:
 
         # Lista do que conta como código, e não do que não conta, para que um arquivo novo
         # não dispare o CI sem alguém decidir isso aqui. Além de Dart e da configuração do
-        # pub, entram os arquivos nativos: Gradle, manifest e Kotlin no Android; Swift
-        # (inclui o Package.swift), podspec e manifesto de privacidade no iOS.
+        # pub, entram os arquivos nativos: Gradle, manifest, Kotlin, Java e regras do
+        # ProGuard no Android; Swift (inclui o Package.swift), Objective-C, podspec, plist e
+        # manifesto de privacidade no iOS.
         CODE_CHANGES=$(echo "$CHANGED_FILES" \
           | grep -vE "(test/|.*_test\.dart$|\.github/workflows/flutter\.yml$|scripts/flutter-ci-app\.sh$)" \
-          | grep -E "\.(dart|yaml|yml|json|gradle|kts|kt|xml|properties|swift|podspec|xcprivacy)$" || true)
+          | grep -E "\.(dart|yaml|yml|json|gradle|kts|kt|java|pro|xml|properties|swift|h|m|mm|podspec|plist|xcprivacy)$" || true)
 
         if [ -n "$CODE_CHANGES" ] || echo "$CHANGED_FILES" | grep -qE "(\.github/workflows/flutter\.yml|scripts/flutter-ci-app\.sh)$"; then
           echo "has_changes=true" >> $GITHUB_OUTPUT
@@ -219,4 +220,6 @@ jobs:
           cocoapods-${{ runner.os }}-${{ matrix.flutter }}-
 
     - name: Build iOS (simulator)
+      env:
+        DITO_CI_SPM: ${{ matrix.spm }}
       run: ./scripts/flutter-ci-app.sh ios
