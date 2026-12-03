@@ -16,6 +16,10 @@ internal object DitoCredentialStore {
             .apply()
     }
 
+    fun clear(context: Context) {
+        context.getSharedPreferences(PREFERENCES_NAME, Context.MODE_PRIVATE).edit().clear().apply()
+    }
+
     fun load(context: Context): StoredCredential? {
         val preferences = context.getSharedPreferences(PREFERENCES_NAME, Context.MODE_PRIVATE)
         val apiKey = preferences.getString(KEY_API_KEY, null)

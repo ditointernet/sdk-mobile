@@ -187,6 +187,24 @@ object Dito {
         configureFromStoredCredential(context, null)
     }
 
+    /**
+     * Apaga a credencial que o [init] em código gravou no aparelho e esquece o usuário e o token
+     * confirmados, para o próximo [init] identificar e cadastrar o token de novo. O SDK já
+     * inicializado continua com a credencial em uso; o que muda é o push tocado com o app fechado,
+     * que sem chave no manifest deixa de inicializar o SDK.
+     *
+     * Trocar de marca exige [unregisterDevice] do token antes, ainda com a marca anterior
+     * inicializada. O [logout] não descadastra o token: sem o [unregisterDevice], o token continua
+     * cadastrado na marca anterior.
+     *
+     * @param context Contexto da aplicação Android
+     */
+    @Synchronized
+    fun clearStoredCredential(context: Context) {
+        DitoCredentialStore.clear(context)
+        forgetConfirmedUser(context)
+    }
+
     /** Monta o Tracker com a credencial do último [init] em código; `false` se não há nenhuma gravada. */
     // No mesmo lock do init em código, que grava a credencial antes de montar o Tracker: a lida aqui é
     // sempre a do último init, e um init que chega depois monta o dele por cima.
@@ -211,6 +229,10 @@ object Dito {
     private fun forgetUserOfPreviousCredential(context: Context, credential: StoredCredential) {
         val previous = DitoCredentialStore.load(context) ?: return
         if (previous == credential) return
+        forgetConfirmedUser(context)
+    }
+
+    private fun forgetConfirmedUser(context: Context) {
         AnonymousState(context.applicationContext).apply {
             setConfirmed(null, null)
             identifiedUserId = null

@@ -5,6 +5,7 @@ import android.content.pm.ApplicationInfo
 import android.content.pm.PackageManager
 import android.provider.Settings
 import androidx.test.core.app.ApplicationProvider
+import br.com.dito.ditosdk.tracking.AnonymousState
 import br.com.dito.ditosdk.tracking.TrackerRetry
 import br.com.dito.ditosdk.utils.DitoSDKUtils
 import com.google.common.truth.Truth.assertThat
@@ -381,6 +382,23 @@ class DitoTest {
         Dito.initInBackground(context)
 
         assertThat(Dito.isInitialized()).isFalse()
+        assertThat(currentSignature()).isNull()
+    }
+
+    @Test
+    fun `clearStoredCredential erases the stored credential and the confirmed user`() {
+        DitoCredentialStore.save(context, StoredCredential("brand-a-key", ""))
+        val state = AnonymousState(context)
+        state.setConfirmed("seller-x", "token-1")
+        state.identifiedUserId = "seller-x"
+        state.identifyMark = "device-1|versao"
+
+        Dito.clearStoredCredential(context)
+
+        assertThat(DitoCredentialStore.load(context)).isNull()
+        assertThat(listOf(state.confirmedUserId, state.confirmedToken, state.identifiedUserId, state.identifyMark))
+            .containsExactly(null, null, null, null)
+        Dito.initInBackground(context)
         assertThat(currentSignature()).isNull()
     }
 
