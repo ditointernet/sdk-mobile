@@ -256,13 +256,61 @@ class DitoTest {
     }
 
     @Test
-    fun `init in code with secret stores only the secret hash`() {
+    fun `init in code with secret stores only the fingerprint, which does not authenticate`() {
         Dito.init(context, "key", "raw-secret")
 
         val stored = context.getSharedPreferences(DitoCredentialStore.PREFERENCES_NAME, Context.MODE_PRIVATE).all
         assertThat(DitoCredentialStore.load(context))
-            .isEqualTo(StoredCredential("key", DitoSDKUtils.SHA1("raw-secret")))
-        assertThat(stored.values).doesNotContain("raw-secret")
+            .isEqualTo(StoredCredential("key", DitoSDKUtils.SHA1(DitoSDKUtils.SHA1("raw-secret"))))
+        assertThat(stored.values).containsNoneOf("raw-secret", DitoSDKUtils.SHA1("raw-secret"))
+    }
+
+    @Test
+    fun `init in code with secret of another brand forgets the user of the previous one`() {
+        Dito.init(context, "brand-a-key", "secret-a")
+        val state = AnonymousState(context)
+        state.setConfirmed("seller-x", "token-1")
+        state.identifiedUserId = "seller-x"
+
+        Dito.init(context, "brand-b-key", "secret-b")
+
+        assertThat(listOf(state.confirmedUserId, state.identifiedUserId)).containsExactly(null, null)
+    }
+
+    @Test
+    fun `init in code with only the secret changed forgets the user`() {
+        Dito.init(context, "brand-a-key", "secret-a")
+        val state = AnonymousState(context)
+        state.setConfirmed("seller-x", "token-1")
+
+        Dito.init(context, "brand-a-key", "secret-b")
+
+        assertThat(state.confirmedUserId).isNull()
+    }
+
+    @Test
+    fun `push received and clicked without init should not crash and still deliver the deeplink`() {
+        setField("tracker", null)
+        val push = mapOf("notification" to "n1", "reference" to "r1", "user_id" to "seller-x", "deeplink" to "dito://metas")
+        var deeplink: String? = null
+
+        Dito.notificationRead(push)
+        Dito.notificationClick(push)
+        val result = Dito.notificationClick(push) { deeplink = it }
+
+        assertThat(deeplink).isEqualTo("dito://metas")
+        assertThat(result.notificationId).isEqualTo("n1")
+    }
+
+    @Test
+    fun `init in code with the same secret keeps the user`() {
+        Dito.init(context, "brand-a-key", "secret-a")
+        val state = AnonymousState(context)
+        state.setConfirmed("seller-x", "token-1")
+
+        Dito.init(context, "brand-a-key", "secret-a")
+
+        assertThat(state.confirmedUserId).isEqualTo("seller-x")
     }
 
     @Test
@@ -314,13 +362,13 @@ class DitoTest {
     }
 
     @Test
-    fun `background init without manifest uses the stored legacy hash`() {
-        DitoCredentialStore.save(context, StoredCredential("key", "hashed"))
+    fun `background init without manifest does not init from a stored legacy credential`() {
+        Dito.init(context, "key", "secret")
+        setField("trackerSignature", null)
 
         Dito.initInBackground(context)
 
-        assertThat(Dito.isInitialized()).isTrue()
-        assertThat(currentSignature()).isEqualTo("legacy:key:hashed:${context.packageName}")
+        assertThat(currentSignature()).isNull()
     }
 
     @Test
@@ -334,13 +382,13 @@ class DitoTest {
     }
 
     @Test
-    fun `init without manifest key should use the stored legacy hash`() {
-        DitoCredentialStore.save(context, StoredCredential("key", "hashed"))
+    fun `init without manifest key should throw with only a stored legacy credential`() {
+        DitoCredentialStore.save(context, StoredCredential.of("key", DitoSDKUtils.SHA1("secret")))
 
-        Dito.init(context, null)
+        assertFailsWith<RuntimeException> { Dito.init(context, null) }
 
-        assertThat(Dito.isInitialized()).isTrue()
-        assertThat(currentSignature()).isEqualTo("legacy:key:hashed:${context.packageName}")
+        assertThat(Dito.isInitialized()).isFalse()
+        assertThat(currentSignature()).isNull()
     }
 
     @Test
@@ -441,11 +489,11 @@ class DitoTest {
     }
 
     @Test
-    fun `manifest init with key and secret should build the tracker with the key and the secret hash`() {
+    fun `manifest init with key and secret should build the tracker with the key and the secret fingerprint`() {
         Dito.init(manifestContextWithStoredKey(apiKey = "manifest-key", apiSecret = "secret"), Options())
 
         assertThat(activeCredentialOfCurrentTracker())
-            .isEqualTo(StoredCredential("manifest-key", DitoSDKUtils.SHA1("secret")))
+            .isEqualTo(StoredCredential("manifest-key", DitoSDKUtils.SHA1(DitoSDKUtils.SHA1("secret"))))
     }
 
     @Test

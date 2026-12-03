@@ -69,8 +69,29 @@ A fila offline e o identify guardado passam a registrar com qual chave foram gra
 Trocar a chave entre versões do app (outra `API_KEY`, ou a migração de `API_KEY` + `API_SECRET` para X-Api-Key) passa a ser tratado como troca de marca:
 
 - o usuário gravado com a chave anterior não é carregado: os eventos saem anônimos até o app chamar `identify` de novo;
-- os eventos que ficaram na fila com a chave anterior são enviados com ela, e não com a nova.
+- os eventos que ficaram na fila com a chave anterior são enviados com ela, e não com a nova. Se a chave anterior era do modo `API_KEY` + `API_SECRET`, eles esperam essa chave voltar a ser a ativa e são descartados depois de 30 dias. O identify pendente dessa chave espera até o próximo `identify`, que o substitui.
 
-A chave do `Dito.init` em código fica gravada no aparelho (a secret só como hash), para o processo aberto por um push com o app fechado. `Dito.clearStoredCredential(context)` apaga essa chave. Um `Dito.init` em código com chave diferente da gravada também zera o token e o identify confirmados: o próximo `identify` reenvia o token na marca nova. A troca só da chave do `AndroidManifest` não passa por esse zeramento.
+No modo X-Api-Key (sem secret), a chave do `Dito.init` em código fica gravada no aparelho, para o processo aberto por um push com o app fechado. Ela é pública e fica sem criptografia de propósito. No modo `API_KEY` + `API_SECRET` em código, nada que autentique vai para o disco: a credencial fica só em memória, como antes, e o aparelho guarda só uma impressão digital da secret (SHA1 do hash), que serve para reconhecer a troca de marca e não autentica. Nesse modo, com o app fechado, o push só inicializa a SDK com a chave no `AndroidManifest`. Sem ela, o recebimento e o clique desse push não geram evento, mas o deeplink do clique continua funcionando.
+
+A chave gravada fica nas SharedPreferences `br.com.dito.ditosdk.credential`. Para tirá-la do backup do Android, exclua o arquivo nas regras do app (`android:dataExtractionRules` a partir do Android 12, `android:fullBackupContent` antes):
+
+```xml
+<!-- res/xml/data_extraction_rules.xml -->
+<data-extraction-rules>
+    <cloud-backup>
+        <exclude domain="sharedpref" path="br.com.dito.ditosdk.credential.xml" />
+    </cloud-backup>
+    <device-transfer>
+        <exclude domain="sharedpref" path="br.com.dito.ditosdk.credential.xml" />
+    </device-transfer>
+</data-extraction-rules>
+
+<!-- res/xml/backup_rules.xml -->
+<full-backup-content>
+    <exclude domain="sharedpref" path="br.com.dito.ditosdk.credential.xml" />
+</full-backup-content>
+```
+
+`Dito.clearStoredCredential(context)` apaga a credencial gravada. Um `Dito.init` em código com chave diferente da gravada também zera o token e o identify confirmados: o próximo `identify` reenvia o token na marca nova. A troca só da chave do `AndroidManifest` não passa por esse zeramento.
 
 Para quem atualiza a partir desta versão, a fila e o identify gravados antes dela contam como da chave em uso.

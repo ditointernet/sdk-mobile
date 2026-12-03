@@ -258,10 +258,11 @@ internal class TrackerRetry(
         return (batch.isNotEmpty() && !sendEventsBatch(batch, userId)) || failed
     }
 
-    // Linha de outra chave sem user_id esperava o identify, que é daquela chave: fica parada, sem gastar
-    // tentativa, até ela voltar a ser a ativa ou passar de MAX_OTHER_KEY_WAIT_DAYS.
+    // Linha de outra chave sem user_id esperava o identify, que é daquela chave, e a do modelo legado não tem
+    // no disco como autenticar: ficam paradas, sem gastar tentativa, até a chave voltar a ser a ativa ou
+    // passar de MAX_OTHER_KEY_WAIT_DAYS.
     private suspend fun sendOtherKeyEvents(rows: List<EventOff>) {
-        val (sendable, waiting) = rows.partition { it.anonymous || it.userId != null }
+        val (sendable, waiting) = rows.partition { (it.anonymous || it.userId != null) && it.credential!!.canAuthenticate }
         dropStaleWaiting(waiting)
         sendable.groupBy { it.credential!! to it.userId }
             .forEach { (key, batch) -> sendEventsBatch(batch, key.second, otherKeyClientOf(key.first)) }
@@ -274,12 +275,22 @@ internal class TrackerRetry(
         val stale = rows.filter { (it.queuedAt ?: parseISO(it.timestamp)?.time ?: cutoff) < cutoff }
         stale.forEach { trackerOffline.delete(it.id, "Event") }
         if (stale.isNotEmpty()) {
-            Log.w("TrackerRetry", "${stale.size} evento(s) de outra chave sem usuário descartado(s) da fila.")
+            Log.w("TrackerRetry", "${stale.size} evento(s) de outra chave descartado(s) da fila.")
+        }
+    }
+
+    private fun dropStaleWaitingNotifications(rows: List<NotificationReadOff>) {
+        val cutoff = System.currentTimeMillis() - TimeUnit.DAYS.toMillis(MAX_OTHER_KEY_WAIT_DAYS)
+        val stale = rows.filter { (it.timestamp?.let(::parseISO)?.time ?: cutoff) < cutoff }
+        stale.forEach { trackerOffline.delete(it.id, "NotificationRead") }
+        if (stale.isNotEmpty()) {
+            Log.w("TrackerRetry", "${stale.size} clique(s) de outra chave descartado(s) da fila.")
         }
     }
 
     private fun isOtherKey(credential: StoredCredential?): Boolean = tracker.isOtherKey(credential)
 
+    // Só para credencial que autentica a partir do disco (modo chave móvel).
     @Synchronized
     private fun otherKeyClientOf(credential: StoredCredential): MobileIngestClientInterface =
         otherKeyClients.getOrPut(credential) { clientFor(credential) }
@@ -349,8 +360,11 @@ internal class TrackerRetry(
 
         // O identifier é o user_id do push: o clique sai com ele, logado ou não, com a chave da linha.
         val (withOwner, legacy) = notifications.filter { it.retry < maxRetry }.partition { it.identifier.isNotEmpty() }
+        // Clique de outra chave do modelo legado não tem no disco como autenticar: espera a chave voltar.
+        val (waiting, sendable) = withOwner.partition { isOtherKey(it.credential) && it.credential?.canAuthenticate == false }
+        dropStaleWaitingNotifications(waiting)
         var failed = false
-        withOwner.groupBy { it.credential to it.identifier }.forEach { (key, rows) ->
+        sendable.groupBy { it.credential to it.identifier }.forEach { (key, rows) ->
             val otherKeyClient = key.first?.takeIf(::isOtherKey)?.let(::otherKeyClientOf)
             val sent = sendNotificationsBatch(rows, key.second, otherKeyClient ?: client)
             if (!sent && otherKeyClient == null) failed = true
@@ -401,8 +415,8 @@ internal class TrackerRetry(
         const val MAX_QUEUE_AGE_DAYS_WITHOUT_DEVICE_ID = 30L
 
         /**
-         * Tempo máximo, desde a entrada na fila, de um evento de outra chave sem usuário parado nela;
-         * na linha anterior à coluna `queuedAt`, conta da hora do evento.
+         * Tempo máximo, desde a entrada na fila, de uma linha de outra chave parada nela (sem usuário ou do
+         * modelo legado); no evento anterior à coluna `queuedAt` e no clique, conta da hora do evento.
          */
         const val MAX_OTHER_KEY_WAIT_DAYS = 30L
     }

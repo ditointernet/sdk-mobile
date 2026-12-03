@@ -181,12 +181,12 @@ class DitoSqlHelperMigrationTest {
             val event = room.eventDao().getAll().single()
             assertThat(event.action).isEqualTo("venda")
             assertThat(event.retry).isEqualTo(3)
-            assertThat(listOf(event.apiKey, event.hashedSecret)).containsExactly(null, null)
+            assertThat(listOf(event.apiKey, event.secretFingerprint)).containsExactly(null, null)
 
             val notification = room.notificationDao().getAll().single()
             assertThat(notification.notificationId).isEqualTo("notif1")
             assertThat(notification.dataJson).isEqualTo("{\"action_id\":\"a\"}")
-            assertThat(listOf(notification.apiKey, notification.hashedSecret)).containsExactly(null, null)
+            assertThat(listOf(notification.apiKey, notification.secretFingerprint)).containsExactly(null, null)
         } finally {
             room.close()
         }
@@ -221,7 +221,7 @@ class DitoSqlHelperMigrationTest {
             assertThat(event.queuedAt).isNull()
             val notification = room.notificationDao().getAll().single()
             assertThat(notification.timestamp).isEqualTo("clicked")
-            assertThat(notification.hashedSecret).isNull()
+            assertThat(notification.secretFingerprint).isNull()
             val identify = room.identifyDao().getAll().single()
             assertThat(identify._id).isEqualTo("user1")
             assertThat(identify.send).isFalse()

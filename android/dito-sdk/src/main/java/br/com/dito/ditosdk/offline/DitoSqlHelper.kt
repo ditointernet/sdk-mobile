@@ -23,7 +23,7 @@ internal data class IdentifyOffline(
     val customDataJson: String?,
     val send: Boolean,
     val apiKey: String? = null,
-    val hashedSecret: String? = null,
+    val secretFingerprint: String? = null,
 )
 
 @Dao
@@ -60,7 +60,7 @@ internal data class EventOffline(
     /** user_id de quando a linha entrou na fila; nulo em linha anônima ou anterior à coluna. */
     val userId: String? = null,
     val apiKey: String? = null,
-    val hashedSecret: String? = null,
+    val secretFingerprint: String? = null,
     /** Hora, em epoch ms, em que a linha entrou na fila; nula nas gravadas antes da migração 7→8. */
     val queuedAt: Long? = null,
 )
@@ -98,7 +98,7 @@ internal data class NotificationOffline(
     /** Hora do enfileiramento; nula em linha anterior à coluna (o reenvio usa a hora atual). */
     val timestamp: String? = null,
     val apiKey: String? = null,
-    val hashedSecret: String? = null,
+    val secretFingerprint: String? = null,
 )
 
 @Dao
@@ -149,13 +149,13 @@ internal val OFFLINE_MIGRATION_6_7 = object : Migration(6, 7) {
     }
 }
 
-// Chave com que a linha entrou na fila ou o identify foi gravado, e hora em que o evento entrou na fila;
-// nulas nos gravados antes desta migração.
+// Chave com que a linha entrou na fila ou o identify foi gravado (no modelo legado, com a impressão digital do
+// secret, que não autentica), e hora em que o evento entrou na fila; nulas nos gravados antes desta migração.
 internal val OFFLINE_MIGRATION_7_8 = object : Migration(7, 8) {
     override fun migrate(db: SupportSQLiteDatabase) {
         listOf("identify", "event", "notification").forEach { table ->
             db.execSQL("ALTER TABLE $table ADD COLUMN apiKey TEXT")
-            db.execSQL("ALTER TABLE $table ADD COLUMN hashedSecret TEXT")
+            db.execSQL("ALTER TABLE $table ADD COLUMN secretFingerprint TEXT")
         }
         db.execSQL("ALTER TABLE event ADD COLUMN queuedAt INTEGER")
     }

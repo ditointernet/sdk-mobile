@@ -548,6 +548,83 @@ class TrackerRetryTest {
     }
 
     @Test
+    fun `queued rows of another legacy key should wait without spending a try`() = testScope.runTest {
+        val requests = captureRequests("device-1")
+        val retry = TrackerRetry(tracker, trackerOffline, mockClient, ActivityMapper(context), 5, testScope) {
+            error("credencial legada não monta cliente do disco")
+        }
+        every { trackerOffline.getAllEvents() } returns listOf(
+            EventOff(1, "anon", "x", null, null, "t", 0, anonymous = true, credential = LEGACY_A),
+            EventOff(2, "owned", "y", null, null, "t", 0, userId = "seller-a", credential = LEGACY_A),
+        )
+        every { trackerOffline.getAllNotificationRead() } returns listOf(
+            NotificationReadOff(3, "click", "notif1", "seller-a", 0, credential = LEGACY_A),
+        )
+
+        retry.uploadEvents()
+        advanceUntilIdle()
+
+        assertThat(requests).isEmpty()
+        verify(exactly = 0) { trackerOffline.update(any(), any(), any()) }
+        verify(exactly = 0) { trackerOffline.delete(any(), any()) }
+    }
+
+    @Test
+    fun `queued rows of another legacy key should be dropped after the wait limit`() = testScope.runTest {
+        captureRequests("device-1")
+        val retry = TrackerRetry(tracker, trackerOffline, mockClient, ActivityMapper(context), 5, testScope) {
+            error("credencial legada não monta cliente do disco")
+        }
+        val waitLimit = TimeUnit.DAYS.toMillis(TrackerRetry.MAX_OTHER_KEY_WAIT_DAYS)
+        val old = Date(System.currentTimeMillis() - waitLimit - TimeUnit.DAYS.toMillis(1)).formatToISO()
+        val recent = Date(System.currentTimeMillis() - waitLimit + TimeUnit.DAYS.toMillis(1)).formatToISO()
+        every { trackerOffline.getAllEvents() } returns listOf(
+            EventOff(1, "old-owned", "x", null, null, old, 0, userId = "seller-a", credential = LEGACY_A),
+            EventOff(2, "recent-owned", "x", null, null, recent, 0, userId = "seller-a", credential = LEGACY_A),
+            EventOff(3, "old-anon", "x", null, null, old, 0, anonymous = true, credential = LEGACY_A),
+        )
+        every { trackerOffline.getAllNotificationRead() } returns listOf(
+            NotificationReadOff(4, "old-click", "n1", "seller-a", 0, timestamp = old, credential = LEGACY_A),
+            NotificationReadOff(5, "recent-click", "n2", "seller-a", 0, timestamp = recent, credential = LEGACY_A),
+        )
+
+        retry.uploadEvents()
+        advanceUntilIdle()
+
+        verify { trackerOffline.delete(1, "Event") }
+        verify { trackerOffline.delete(3, "Event") }
+        verify { trackerOffline.delete(4, "NotificationRead") }
+        verify(exactly = 0) { trackerOffline.delete(2, any()) }
+        verify(exactly = 0) { trackerOffline.delete(5, any()) }
+    }
+
+    @Test
+    fun `queued rows of a legacy key should go out when its key is active again`() = testScope.runTest {
+        val requests = captureRequests("device-1")
+        val mapper = ActivityMapper(context)
+        val trackerA = Tracker(
+            trackerOffline, mockClient, mapper, AnonymousState(context), scope = testScope, activeCredential = LEGACY_A,
+        )
+        trackerA.id = "seller-a"
+        val retry = TrackerRetry(trackerA, trackerOffline, mockClient, mapper, 5, testScope) {
+            error("a chave da linha é a ativa")
+        }
+        every { trackerOffline.getAllEvents() } returns listOf(
+            EventOff(1, "owned", "x", null, null, "t", 0, userId = "seller-a", credential = LEGACY_A),
+        )
+        every { trackerOffline.getAllNotificationRead() } returns listOf(
+            NotificationReadOff(2, "click", "notif1", "seller-a", 0, credential = LEGACY_A),
+        )
+
+        retry.uploadEvents()
+        advanceUntilIdle()
+
+        assertThat(requests.flatMap { it.activitiesList }.map { it.id }).containsAtLeast("owned", "click")
+        verify { trackerOffline.delete(1, "Event") }
+        verify { trackerOffline.delete(2, "NotificationRead") }
+    }
+
+    @Test
     fun `pending identify of another key should not go out with the active client`() = testScope.runTest {
         val requests = captureRequests("device-1")
         every { trackerOffline.getIdentify() } returns storedIdentify().copy(send = false, credential = BRAND_A)
@@ -2107,8 +2184,9 @@ class TrackerRetryTest {
     }
 
     private companion object {
-        val BRAND_A = StoredCredential("brand-a-key", "hash-a")
-        val BRAND_B = StoredCredential("brand-b-key", "hash-b")
+        val BRAND_A = StoredCredential("brand-a-key", "")
+        val BRAND_B = StoredCredential("brand-b-key", "")
+        val LEGACY_A = StoredCredential.of("brand-a-key", "hash-a")
         const val NOTIF_JSON = """{"dispatch_id":"log1","notification_id":"n1","notification_name":"Campanha"}"""
     }
 }
