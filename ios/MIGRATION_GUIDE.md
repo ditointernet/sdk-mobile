@@ -59,6 +59,27 @@ Dito.notificationReceived(userInfo: userInfo, token: fcmToken)
 - `Dito.notificationRead(userInfo:token:)` e `Dito.notificationRead(with:token:)`
 - `Dito.notificationClick(with:callback:)`
 
+### 6. Envio sem login: aparelho anônimo (3.8.0)
+
+A partir da 3.8.0, a SDK não espera mais o `identify` para enviar `track`, `registerDevice` e `unregisterDevice`. Sem usuário identificado, eles saem na hora como **aparelho anônimo**: o request vai com `user_id` vazio e com o `device_id` do aparelho (um UUID guardado no Keychain, que sobrevive à reinstalação), e a Dito cria uma ficha por aparelho com `user_id = sha1(lower(trim(device_id)))`. Push para essa ficha funciona como para um usuário identificado.
+
+> **A 3.8.0 só está disponível pelo Swift Package Manager.** O trunk do CocoaPods ficou somente leitura em 2026-12-02 e parou na 3.7.0, que ainda espera o `identify`.
+
+Não é preciso mudar código. O que muda no comportamento:
+
+| Situação | Até a 3.7.0 | A partir da 3.8.0 |
+| --- | --- | --- |
+| `track` ou `registerDevice` antes do `identify` | Ficava na fila até o login | Sai na hora como anônimo. O primeiro envio anônimo leva um IDENTIFY anônimo, uma vez só, com `device_model` e `sdk_version` |
+| `identify` pendente ou em andamento | — | Nada sai como anônimo enquanto um `identify` estiver pendente: os eventos esperam e saem com o usuário |
+| Depois do `identify` | — | O último token registrado é reenviado com o usuário logado. A ficha anônima mantém o token |
+| Depois do `Dito.logout()` | — | Os eventos voltam a sair como anônimos, com o mesmo `user_id` do aparelho. O token não muda |
+| Evento anônimo que falhou por falta de rede | — | É reenviado como anônimo, mesmo que haja um login antes do reenvio |
+| Fila offline | Reenviada só no próximo arranque, com a hora do reenvio | Reenviada quando a rede volta ou o app volta ao primeiro plano, com a hora do evento |
+
+**Fila que já estava no aparelho:** os itens gravados por uma versão anterior não têm dono e **não** saem como anônimos. Eles continuam esperando o login e saem com o usuário logado. Tracks e recebimentos antigos saem com a hora do envio, porque a fila antiga não guardava a hora do evento.
+
+**Limitação conhecida:** a SDK guarda um único `identify` pendente. Se um `identify(A)` falhar por falta de rede e o app fizer `logout()` e `identify(B)` antes de a rede voltar, o `identify` de A não é reenviado. Os eventos de A que já estavam na fila continuam saindo como A.
+
 ---
 
 ## 📋 Checklist de Migração

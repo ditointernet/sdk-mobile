@@ -20,6 +20,25 @@ A nova versão do SDK traz simplificações significativas na API, melhor tratam
 
 ---
 
+## 👤 Envio sem login: aparelho anônimo (Flutter 3.4.3+)
+
+As SDKs nativas passaram a enviar `track`, `registerDeviceToken` e `unregisterDeviceToken` sem `identify`, como **aparelho anônimo**: o request vai com `user_id` vazio e com o id do aparelho, e a Dito cria uma ficha por aparelho com `user_id = sha1(lower(trim(device_id)))`. A API do plugin não muda.
+
+| Plataforma | Onde vale |
+| --- | --- |
+| Android | Já vale: o plugin fixa a SDK nativa 3.9.0 |
+| iOS | **Ainda não vale.** O plugin resolve o `DitoSDK` pelo CocoaPods, que ficou somente leitura em 2026-12-02 na 3.7.0. A 3.8.0, com o envio anônimo, só existe no Swift Package Manager. No iOS, `track` e token continuam esperando o `identify` |
+
+Onde vale, o comportamento é o das SDKs nativas:
+
+- **Antes do `identify`:** eventos e token saem na hora como anônimos. O primeiro envio anônimo leva um IDENTIFY anônimo, uma vez só, com `device_model` e `sdk_version`.
+- **Depois do `identify`:** o último token é reenviado com o usuário logado, e os eventos seguintes saem com ele.
+- **Fila que já estava no aparelho** (gravada por uma versão anterior): continua esperando o login e sai com o usuário logado.
+
+Detalhes e limitações: `android/MIGRATION.md` e `ios/MIGRATION_GUIDE.md`.
+
+---
+
 ## 🔧 Passo 1: Atualização da Dependência
 
 ### Antes (SDK Antiga)
