@@ -4,6 +4,7 @@ import android.content.Context
 import android.content.pm.ApplicationInfo
 import android.content.pm.PackageManager
 import androidx.test.core.app.ApplicationProvider
+import br.com.dito.ditosdk.service.MobileIngestClient
 import br.com.dito.ditosdk.tracking.TrackerRetry
 import com.google.common.truth.Truth.assertThat
 import io.mockk.*
@@ -14,6 +15,10 @@ import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import java.util.concurrent.CyclicBarrier
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
+import kotlin.concurrent.thread
 import kotlin.test.assertFailsWith
 
 @RunWith(RobolectricTestRunner::class)
@@ -222,6 +227,44 @@ class DitoTest {
         assertThat(currentTracker()).isNotSameInstanceAs(tracker)
     }
 
+    @Test
+    fun `concurrent inits with the same credentials build a single tracker`() {
+        val clientsBuilt = AtomicInteger()
+        mockkObject(MobileIngestClient.Companion)
+        every { MobileIngestClient.withLegacyAuth(any(), any(), any(), any()) } answers {
+            clientsBuilt.incrementAndGet()
+            Thread.sleep(100)
+            callOriginal()
+        }
+        val threads = 8
+        val start = CyclicBarrier(threads)
+        try {
+            val inits = List(threads) { index ->
+                thread {
+                    val context = manifestContext(apiKey = "key", apiSecret = "secret")
+                    start.await(5, TimeUnit.SECONDS)
+                    if (index % 2 == 0) Dito.init(context, null) else Dito.init(context, "key", "secret", null)
+                }
+            }
+            inits.forEach { it.join(10_000) }
+        } finally {
+            unmockkObject(MobileIngestClient.Companion)
+        }
+
+        assertThat(clientsBuilt.get()).isEqualTo(1)
+        assertThat(Dito.isInitialized()).isTrue()
+    }
+
+    @Test
+    fun `init without the custom http client replaces the tracker built with it`() {
+        Dito.init(manifestContext(apiKey = "key", apiSecret = "secret"), "key", "secret", Options(httpClientBuilder = { }))
+        val tracker = currentTracker()
+
+        Dito.init(manifestContext(apiKey = "key", apiSecret = "secret"), "key", "secret", Options())
+
+        assertThat(currentTracker()).isNotSameInstanceAs(tracker)
+    }
+
     private fun manifestContext(apiKey: String?, apiSecret: String?): Context {
         val mockContext = mockk<Context>(relaxed = true)
         val mockPackageManager = mockk<PackageManager>(relaxed = true)
@@ -380,6 +423,24 @@ class DitoTest {
         assertThat(result.userId).isEqualTo("user123")
         assertThat(result.logId).isEqualTo("log123")
         assertThat(result.notificationName).isEqualTo("Metas da semana")
+    }
+
+    @Test
+    fun `notificationClick should return empty user, log and notification name when push has none`() {
+        initializeDito()
+
+        val result = Dito.notificationClick(
+            mapOf(
+                "notification" to "notif123",
+                "reference" to "ref123",
+                "deeplink" to "app://metas",
+            ),
+            null,
+        )
+
+        assertThat(result.userId).isEmpty()
+        assertThat(result.logId).isEmpty()
+        assertThat(result.notificationName).isEmpty()
     }
 
     @Test

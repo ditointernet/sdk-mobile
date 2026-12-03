@@ -40,11 +40,12 @@ class DitoSdkPlugin :
         /**
          * userInfo do clique que está sendo processado neste exato momento.
          *
-         * [NotificationResult] não carrega `log_id`, `notification_name` nem `user_id`, e o
-         * stream Dart expõe os três desde sempre. Quando o clique entra pelo method channel
-         * temos o mapa completo em mãos, então ele fica aqui para o listener completar o
-         * evento. `Dito.notificationClick` invoca o listener de forma síncrona, então não há
-         * janela para o valor vazar para outro clique.
+         * O stream Dart expõe `log_id`, `notification_name` e `user_id` desde sempre, e o plugin
+         * lê os três deste mapa, não do [NotificationResult] (que também os carrega). Quando o
+         * clique entra pelo method channel temos o mapa completo em mãos, então ele fica aqui
+         * para o listener completar o evento; no clique que nasce na notificação nativa ele não
+         * existe e os três campos chegam vazios ao Dart. `Dito.notificationClick` invoca o
+         * listener de forma síncrona, então não há janela para o valor vazar para outro clique.
          */
         @Volatile
         private var pendingClickUserInfo: Map<String, String>? = null
@@ -179,11 +180,11 @@ class DitoSdkPlugin :
         /**
          * Monta o evento do stream Dart a partir do [NotificationResult] do SDK.
          *
-         * [userInfo] é o mapa cru do clique quando ele veio pelo method channel, e serve só
-         * para completar os campos que o [NotificationResult] não carrega. Quando o clique
-         * nasce na notificação nativa esses três campos vêm vazios — o `PendingIntent` não
-         * transporta `log_id`/`notification_name`. Antes desta mudança o evento nem existia
-         * nesse caminho, então não há regressão.
+         * [userInfo] é o mapa cru do clique quando ele veio pelo method channel, e é dele que
+         * saem `log_id`, `notification_name` e `user_id`; os mesmos campos do
+         * [NotificationResult] não são lidos aqui. Quando o clique nasce na notificação nativa
+         * o [userInfo] vem vazio e esses três campos vão vazios ao Dart, embora o
+         * `PendingIntent` os transporte e o [NotificationResult] os traga preenchidos.
          */
         @JvmStatic
         private fun emitNotificationClickEvent(
