@@ -182,7 +182,7 @@ class MyApplication : Application() {
 ```
 
 **Notas**:
-- Pode ser chamado de novo. Com a mesma credencial e as mesmas opções, o Tracker em uso é mantido, sem perder o que está em andamento, e a fila offline é enviada de novo. Com outra credencial, outro `retry` ou `debug`, ou com `httpClientBuilder` nas opções, o Tracker é trocado. `options` nulo mantém as opções em uso
+- Pode ser chamado de novo. Com a mesma credencial e as mesmas opções, o Tracker em uso é mantido, sem perder o que está em andamento, e a fila offline é enviada de novo. Com outra credencial, outro `retry` ou `debug`, ou com `httpClientBuilder` nas opções, o Tracker é trocado. Com a mesma credencial, `options` nulo mantém as opções em uso; com outra credencial, o Tracker novo nasce com as opções padrão
 - Esta forma lê as credenciais do `AndroidManifest.xml`; para passar a credencial em código, use a forma abaixo
 
 ### init com credencial em código
@@ -216,8 +216,8 @@ Dito.init(this, apiKey = "your-mobile-key", options = Options(retry = 5))
 
 **Notas**:
 - Chamar de novo com a mesma credencial e as mesmas opções mantém o Tracker em uso e a fila; com outra credencial ou outras opções, o Tracker é trocado (mesma regra da forma acima)
-- Um `init` em código com credencial diferente da gravada é uma troca de marca: o SDK esquece o usuário e o token confirmados. O usuário identificado com a credencial anterior não é carregado, e até o próximo `identify` os eventos saem anônimos. Esse `identify` sai na marca nova e reenvia nela o token do aparelho. Chame `identify` logo depois de um `init` com outra credencial. A troca só da chave do manifest não passa por esse esquecimento
-- Trocar de marca exige [`unregisterDevice`](#unregisterdevice) do token **antes**, com a marca anterior ainda inicializada. O [`logout`](#logout) não descadastra o token: sem o `unregisterDevice`, ele continua cadastrado na marca anterior
+- Um `init` em código com credencial diferente da gravada é uma troca de marca: a SDK fecha o Tracker em uso, o que cancela um envio que ainda não terminou, e esquece o usuário e o token confirmados. O usuário identificado com a credencial anterior não é carregado, e até o próximo `identify` os eventos saem anônimos. A troca só da chave do manifest não passa por esse esquecimento
+- A SDK não descadastra o token da marca anterior. Só quando a marca muda (não no [`logout`](#logout) nem na troca de usuário da mesma marca), o app segue esta ordem: compara a chave nova com a anterior, que ele próprio guarda no aparelho; se mudou, chama [`unregisterDevice`](#unregisterdevice) com a chave anterior ainda ativa e **espera o callback**; chama este `init` com a chave nova e depois `identify`; chama [`registerDevice`](#registerdevice) de novo. O `unregisterDevice` apaga o último token guardado, então o `identify` na marca nova não o reenvia sozinho. Detalhes no [MIGRATION.md](MIGRATION.md#limite-troca-de-marca-no-mesmo-aparelho)
 - Migrar de `API_KEY` + `API_SECRET` para a chave móvel também conta como troca de marca (ver o [MIGRATION.md](MIGRATION.md#fila-offline-e-identify-separados-por-chave))
 - Evento e clique que ficam na fila guardam a credencial com que entraram nela. Depois de um `init` com outra credencial, os de uma credencial de chave móvel que já têm usuário (evento anônimo, evento com identify aceito, clique com o usuário do push) saem com a credencial deles. Ficam na fila, sem gastar tentativa, o evento de usuário ainda sem identify aceito e tudo de uma credencial do modo legado, que não tem como autenticar a partir do disco: saem quando um `init` volta a usar aquela credencial, ou são descartados 30 dias depois de entrar na fila (o clique, 30 dias depois do clique). O identify pendente da credencial anterior espera ela voltar, e aí sai antes dos eventos, ou é substituído pelo próximo `identify`
 
@@ -225,7 +225,7 @@ Dito.init(this, apiKey = "your-mobile-key", options = Options(retry = 5))
 
 ### clearStoredCredential
 
-**Descrição**: Apaga a credencial que o `init` em código gravou no aparelho e esquece o usuário e o token confirmados, para o próximo `init` identificar e cadastrar o token de novo. Disponível a partir da 3.10.0.
+**Descrição**: Apaga a credencial que o `init` em código gravou no aparelho e esquece o usuário e o token confirmados: o próximo `identify` sai de novo e reenvia o último token que a SDK guardou, se ainda houver um (depois de um `unregisterDevice`, não há). Quem cadastra o token é o `identify` ou o [`registerDevice`](#registerdevice), não o `init`. Disponível a partir da 3.10.0.
 
 **Assinatura**:
 ```kotlin
@@ -245,8 +245,8 @@ Dito.clearStoredCredential(applicationContext)
 ```
 
 **Notas**:
-- O SDK já inicializado continua com a credencial em uso. O que muda é o push com o app fechado: sem chave no manifest, ele deixa de inicializar o SDK, e a entrega e o clique desse push não são registrados
-- Não descadastra o token: para trocar de marca, chame [`unregisterDevice`](#unregisterdevice) antes, ainda com a marca anterior inicializada
+- A SDK já inicializada continua com a credencial em uso. O que muda é o push com o app fechado: sem chave no manifest, ele deixa de inicializar a SDK, e a entrega e o clique desse push não são registrados
+- Não descadastra o token. Na troca de marca, chame [`unregisterDevice`](#unregisterdevice) com a chave anterior ainda ativa e espere o callback antes do `init` com a chave nova; depois, `identify` e [`registerDevice`](#registerdevice) de novo (ver o [MIGRATION.md](MIGRATION.md#limite-troca-de-marca-no-mesmo-aparelho))
 
 ---
 
@@ -324,7 +324,7 @@ fun userDidLogout() {
 **Notas**:
 - Remove os dados locais salvos por `identify`
 - Remove a identidade local usada por `track`
-- Não remove a configuração da SDK, opções de notificação, inbox de notificações ou token remoto de push. Para trocar de marca, chame [`unregisterDevice`](#unregisterdevice) antes
+- Não remove a configuração da SDK, opções de notificação, inbox de notificações ou token remoto de push. Na troca de marca, chame [`unregisterDevice`](#unregisterdevice) com a chave anterior ainda ativa e espere o callback antes do `init` com a chave nova
 - Esquece o token confirmado: o próximo `identify` reenvia o token
 
 ---
@@ -445,7 +445,7 @@ if (!token.isNullOrEmpty()) {
 **Notas**:
 - Use este método quando o usuário fizer logout ou desabilitar notificações
 - Se o token for null ou vazio, o método retorna silenciosamente
-- Antes de trocar de marca, chame com a marca anterior ainda inicializada: o `logout` não descadastra o token
+- Na troca de marca, chame com a chave anterior ainda ativa e espere o callback antes do `init` com a chave nova, que fecha a SDK em uso e cancela um envio que ainda não terminou. Se o callback vier com erro, o descadastro não é reenviado. Depois do `init`, chame `identify` e [`registerDevice`](#registerdevice) de novo: este método apaga o último token guardado, e o `identify` não o reenvia sozinho. O `logout` não descadastra o token (ver o [MIGRATION.md](MIGRATION.md#limite-troca-de-marca-no-mesmo-aparelho))
 
 ---
 
