@@ -32,7 +32,12 @@ Com o DitoSDK você pode:
 
 ## 📦 Instalação
 
-### Opção 1: Via CocoaPods (Recomendado)
+### Opção 1: Via CocoaPods
+
+> **O CocoaPods parou na 3.7.0.** O trunk do CocoaPods ficou somente leitura em
+> 2026-12-02 e não aceita versão nova. Versões a partir da 3.8.0 saem só pelo
+> [Swift Package Manager](#opção-2-via-swift-package-manager-spm), que passa a ser o
+> caminho recomendado.
 
 #### 1. Adicione o DitoSDK ao Podfile
 

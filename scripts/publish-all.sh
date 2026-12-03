@@ -39,39 +39,14 @@ fi
 FAILED_PROJECTS=()
 SUCCESSFUL_PROJECTS=()
 
-# Pushes a podspec to trunk, treating an already-published version as success so a
-# re-run of a partially completed release is not fatal.
-push_pod() {
-    local spec="$1"
-    local out
-    if out="$(pod trunk push "$spec" --allow-warnings 2>&1)"; then
-        echo "$out"
-        return 0
-    fi
-    echo "$out"
-    if echo "$out" | grep -qi "duplicate entry"; then
-        echo "$spec already published at this version, continuing"
-        return 0
-    fi
-    return 1
-}
-
+# O trunk do CocoaPods ficou somente leitura em 2026-12-02: `pod trunk push` não aceita
+# mais versão nova, então não há nada para publicar aqui. O iOS sai pelo SwiftPM, cuja
+# "publicação" é a tag X.Y.Z que o release-ios.yml cria. A última versão no trunk é a
+# 3.7.0, e quem usa CocoaPods fica nela.
 if [ "$PUBLISH_IOS" = true ]; then
-    echo "🍎 Publishing iOS SDK to CocoaPods..."
-    if [ -z "$COCOAPODS_TRUNK_TOKEN" ]; then
-        echo "Error: COCOAPODS_TRUNK_TOKEN not set" >&2
-        FAILED_PROJECTS+=("ios")
-    else
-        # DitoSDK depends on DitoSDKNotificationService at an exact version, so the
-        # extension-safe pod has to reach trunk first or DitoSDK cannot even lint.
-        if push_pod DitoSDKNotificationService.podspec && push_pod DitoSDK.podspec; then
-            SUCCESSFUL_PROJECTS+=("ios")
-            echo "✅ iOS SDK published successfully"
-        else
-            FAILED_PROJECTS+=("ios")
-            echo "❌ Failed to publish iOS SDK"
-        fi
-    fi
+    echo "🍎 iOS: o trunk do CocoaPods é somente leitura desde 2026-12-02, nada a publicar."
+    echo "   A versão sai pelo SwiftPM (tag sem prefixo, criada no release-ios.yml)."
+    SUCCESSFUL_PROJECTS+=("ios")
 fi
 
 if [ "$PUBLISH_ANDROID" = true ]; then

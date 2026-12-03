@@ -75,11 +75,11 @@ jobs:
           node-version: '22'
 
       # SwiftPM only resolves semver tags (X.Y.Z or vX.Y.Z), so it never sees
-      # ios-vX.Y.Z. Mirror it as a bare X.Y.Z tag on the same commit. Runs before
-      # "Publish iOS" so SPM gets the version even if pod trunk push fails (the
-      # CocoaPods trunk goes read-only on 2026-12-02). A tag pushed with
-      # GITHUB_TOKEN does not trigger workflows, and every release-*.yml only
-      # matches prefixed tags anyway.
+      # ios-vX.Y.Z. Mirror it as a bare X.Y.Z tag on the same commit. This tag
+      # is the whole iOS publication: the CocoaPods trunk went read-only on
+      # 2026-12-02, so there is no `pod trunk push` step anymore (3.7.0 is the
+      # last version on trunk). A tag pushed with GITHUB_TOKEN does not trigger
+      # workflows, and every release-*.yml only matches prefixed tags anyway.
       - name: Publish SwiftPM tag
         env:
           VERSION: ${{ steps.version.outputs.version }}
@@ -115,14 +115,6 @@ jobs:
 
           git push origin "${TARGET_SHA}:refs/tags/${VERSION}"
           echo "🏷️  Pushed tag $VERSION -> $TARGET_SHA ($SOURCE_TAG)"
-
-      - name: Publish iOS
-        env:
-          COCOAPODS_TRUNK_TOKEN: ${{ secrets.COCOAPODS_TRUNK_TOKEN }}
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          GITHUB_ACTOR: ${{ github.actor }}
-          VERSION_NAME: ${{ steps.version.outputs.version }}
-        run: ./scripts/publish-all.sh ios
 
       - name: Create GitHub Release
         env:

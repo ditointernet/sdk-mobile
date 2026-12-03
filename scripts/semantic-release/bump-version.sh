@@ -19,14 +19,12 @@ case "$project" in
       sed -i.bak -E "s/(:tag[[:space:]]*=>[[:space:]]*')[^']+(' \\+ s\\.version\\.to_s)/\\1ios-v\\2/" "$spec"
       rm -f "$spec.bak"
     done
-    # The Flutter plugin's floor moves with the SDK it wraps. It was left out of
-    # this bump once already, and the result was a plugin asking trunk for a
-    # DitoSDK version that existed nowhere — no `pod install` in the sample could
-    # resolve. Only major.minor goes in the constraint, so a patch release of the
-    # SDK does not need a plugin release to be installable.
-    ios_rest="${version#*.}"
-    sed -i.bak -E "s/(s\\.dependency 'DitoSDK', '~> )[^']+(')/\\1${version%%.*}.${ios_rest%%.*}\\2/" flutter/ios/dito_sdk.podspec
-    rm -f flutter/ios/dito_sdk.podspec.bak
+    # O piso `~> X.Y` do plugin Flutter (flutter/ios/dito_sdk.podspec) NÃO acompanha
+    # mais este bump. O plugin resolve o DitoSDK pelo trunk do CocoaPods, que ficou
+    # somente leitura em 2026-12-02 com a 3.7.0 como última versão: subir o piso para
+    # uma versão que só existe no SwiftPM deixaria todo `pod install` de app Flutter
+    # sem resolver. Mexer neste arquivo também fazia o commit de release do iOS contar
+    # como mudança em flutter/ e disparar um release do plugin sem mudança nenhuma.
     ;;
   flutter)
     sed -i.bak -E "s/^version:[[:space:]]+.*/version: ${version}/" flutter/pubspec.yaml
