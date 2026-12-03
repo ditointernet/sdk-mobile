@@ -572,6 +572,33 @@ class TrackerRetryTest {
         assertThat(tokenActivities(setup.requests)).containsExactly("register:T1")
     }
 
+    @Test
+    fun `token refused right after the pending identify should be tried once per pass`() = testScope.runTest {
+        val setup = tokenSetup()
+        AnonymousState(context).lastToken = "T1"
+        setup.offline.identify(Identify("user123"), send = false)
+        var refused = 0
+        coEvery { mockClient.activity(any()) } coAnswers {
+            val request = firstArg<Api.Request>()
+            if (request.activitiesList.any { it.hasTokenRegister() }) {
+                refused++
+                throw ConnectException(Code.UNAVAILABLE, "recusado")
+            }
+            setup.requests += request
+            Api.Response.getDefaultInstance()
+        }
+
+        setup.retry.uploadEvents()
+        runCurrent()
+        val refusedInPass = refused
+        setup.retry.uploadEvents()
+        advanceTimeBy(1_000)
+
+        assertThat(setup.requests.flatMap { it.activitiesList }.count { it.hasIdentify() }).isEqualTo(1)
+        assertThat(refusedInPass).isEqualTo(1)
+        assertThat(refused).isEqualTo(1)
+    }
+
     private fun tokenActivities(requests: List<Api.Request>): List<String> =
         requests.flatMap { it.activitiesList }.mapNotNull {
             when {

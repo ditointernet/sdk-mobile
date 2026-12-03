@@ -128,12 +128,13 @@ internal class TrackerRetry(
             pruneWithoutDeviceId()
             return null
         }
-        val identifyFailedFor = checkIdentify()
+        val identify = checkIdentify()
+        val identifyFailedFor = identify.failedFor
         val held = mutableListOf<EventOff>()
         val eventsFailed = checkEvent(identifyFailedFor, held)
         val clicksFailed = checkNotificationRead()
         val heldFailed = identifyFailedFor != null && settleHeld(held, identifyFailedFor)
-        val tokenFailed = checkToken()
+        val tokenFailed = identify.tokenFailed ?: checkToken()
         return heldFailed || eventsFailed || clicksFailed || tokenFailed
     }
 
@@ -161,23 +162,29 @@ internal class TrackerRetry(
         }
     }
 
-    /** O id do identify pendente cujo reenvio falhou; `null` se não havia ou se saiu. */
-    private suspend fun checkIdentify(): String? {
+    /**
+     * @property failedFor id do identify pendente cujo reenvio falhou; `null` se não havia ou se saiu.
+     * @property tokenFailed resultado do reenvio do token feito logo após o identify; `null` se não foi
+     *   tentado, e aí quem tenta é o checkToken (assim o token sai uma vez só por passada).
+     */
+    private data class IdentifyPass(val failedFor: String? = null, val tokenFailed: Boolean? = null)
+
+    private suspend fun checkIdentify(): IdentifyPass {
         // Um identify() em andamento grava o novo antes; sem esperar, o reenvio mandaria o antigo.
         tracker.awaitIdentifyPersisted()
-        val identifyOff = tracker.readIdentify() ?: return null
-        if (identifyOff.send) return null
+        val identifyOff = tracker.readIdentify() ?: return IdentifyPass()
+        if (identifyOff.send) return IdentifyPass()
         return try {
             val identify = mapper.fromIdentifyOff(identifyOff)
             val activity = mapper.mapIdentify(identify)
             val request = mapper.buildRequest(identify.id, listOf(activity), null)
             client.activity(request)
             tracker.markIdentifySent(identifyOff)
-            if (tracker.idOrNull == identify.id) tracker.registerLastToken(identify.id)
-            null
+            if (tracker.idOrNull != identify.id) return IdentifyPass()
+            IdentifyPass(tokenFailed = !tracker.registerLastToken(identify.id))
         } catch (e: Exception) {
             Log.d("TrackerRetry", "identify retry failed: ${e.message}")
-            identifyOff.id
+            IdentifyPass(failedFor = identifyOff.id)
         }
     }
 
