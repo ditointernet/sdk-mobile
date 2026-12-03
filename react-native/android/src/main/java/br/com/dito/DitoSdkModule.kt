@@ -477,6 +477,14 @@ class DitoSdkModule(reactContext: ReactApplicationContext) :
         }
     }
 
+    /**
+     * Remove o token e só resolve a promise quando o envio termina.
+     *
+     * O envio roda numa coroutine do `Tracker` da SDK, e um `initialize` seguinte com outra
+     * chave fecha esse `Tracker` e cancela o que estiver em andamento. Quem troca de marca
+     * descadastra o token na marca antiga antes de inicializar a nova, então precisa esperar
+     * o envio acabar: por isso a promise espera o callback da SDK em vez de resolver na hora.
+     */
     @ReactMethod
     fun unregisterDeviceToken(token: String, promise: Promise) {
         try {
@@ -489,8 +497,17 @@ class DitoSdkModule(reactContext: ReactApplicationContext) :
                 return
             }
 
-            Dito.unregisterDevice(token)
-            promise.resolve(null)
+            Dito.unregisterDevice(token) { _, error ->
+                if (error != null) {
+                    promise.reject(
+                        "NETWORK_ERROR",
+                        "Failed to unregister device token: ${error.message}",
+                        error
+                    )
+                    return@unregisterDevice
+                }
+                promise.resolve(null)
+            }
         } catch (e: Exception) {
             promise.reject(
                 "NETWORK_ERROR",
