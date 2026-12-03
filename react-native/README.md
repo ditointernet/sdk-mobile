@@ -407,27 +407,36 @@ if (token) {
 ```
 
 **Notas**:
-- Use este método quando o usuário fizer logout ou desabilitar notificações
+- Use este método quando o app não deve mais receber push naquele aparelho (por exemplo, o usuário desabilitou notificações ou o app decide descadastrar no logout). Na troca de marca, ele é obrigatório (ver a nota **Troca de marca** logo abaixo)
 - No Android, a Promise só resolve depois do envio e rejeita com `NETWORK_ERROR` se ele falhar; um descadastro que falha não é reenviado
-- No iOS, a Promise resolve sem esperar o envio e falha de rede não rejeita: o descadastro entra na fila de retry. A requisição só é montada na hora do envio, com a chave ativa naquele momento, então um `initialize` com outra chave logo em seguida pode fazer o descadastro sair com a chave nova
+- No iOS, a Promise resolve sem esperar o envio e falha de rede não rejeita: o descadastro entra na fila de retry. A chave usada é a que estiver ativa quando o descadastro é processado, então um `initialize` com outra chave logo em seguida pode fazer o descadastro sair com a chave nova
 
 **Troca de marca**: a SDK não descadastra o token da marca anterior. O app faz isso sozinho, só quando a marca muda (não no logout nem na troca de usuário da mesma marca):
 
 1. compara a chave nova com a chave anterior, que o próprio app guarda no aparelho;
-2. se mudou, chama `await DitoSdk.unregisterDeviceToken(token)` com a SDK ainda na chave anterior. No Android, a Promise só resolve depois do envio, porque o `initialize` com outra chave fecha a SDK em uso e cancela um envio que ainda não terminou; se ela rejeitar (sem rede, por exemplo), o descadastro não é reenviado e o token continua cadastrado na marca anterior;
-3. chama `initialize` com a chave nova e depois `identify`;
-4. chama `registerDeviceToken(token)` de novo. O `unregisterDeviceToken` apaga o último token guardado, então o `identify` na marca nova não o reenvia sozinho.
+2. se mudou, chama `initialize` com a chave anterior. Com o app recém-aberto, a SDK ainda não foi inicializada, e sem isso o `unregisterDeviceToken` rejeita com `NOT_INITIALIZED`;
+3. chama `await DitoSdk.unregisterDeviceToken(token)` dentro de um `try/catch`: uma falha não interrompe a troca, o app só a registra. No Android, a Promise só resolve depois do envio, porque o `initialize` com outra chave fecha a SDK em uso e cancela um envio que ainda não terminou; se ela rejeitar (sem rede, por exemplo), o descadastro não é reenviado e o token continua cadastrado na marca anterior;
+4. chama `initialize` com a chave nova e guarda essa chave no aparelho para a próxima comparação. Onde guardar fica a critério do app;
+5. chama `identify` e depois `registerDeviceToken(token)` de novo. No Android, o `unregisterDeviceToken` apaga o último token guardado, então o `identify` na marca nova não o reenvia sozinho.
 
 ```typescript
 if (previousApiKey && previousApiKey !== newApiKey) {
-  await DitoSdk.unregisterDeviceToken(token);
+  try {
+    await DitoSdk.initialize({ apiKey: previousApiKey });
+    await DitoSdk.unregisterDeviceToken(token);
+  } catch (error) {
+    console.warn('Falha ao descadastrar o token da marca anterior', error);
+  }
 }
 await DitoSdk.initialize({ apiKey: newApiKey });
+await saveApiKey(newApiKey);
 await DitoSdk.identify({ id: userId });
 await DitoSdk.registerDeviceToken(token);
 ```
 
-Limite no iOS: o `await` não garante a ordem, porque a Promise resolve antes do envio e o descadastro lê a chave ativa só na hora de sair. Com o `initialize` da marca nova logo em seguida, ele pode sair com a chave nova, e o token continua cadastrado na marca anterior.
+`previousApiKey` é a última chave que o app guardou e `saveApiKey` é a forma do app de guardar a nova; nenhuma das duas é da SDK.
+
+Limite no iOS: o `await` não garante a ordem, porque a Promise resolve antes do envio e o descadastro usa a chave que estiver ativa quando é processado. Com o `initialize` da marca nova logo em seguida, ele pode sair com a chave nova, e o token continua cadastrado na marca anterior.
 
 A bridge não expõe `logout` nem `clearStoredCredential` da SDK Android; no Android, a credencial gravada passa a ser a do novo `initialize`. Detalhes do lado Android no [MIGRATION.md](../android/MIGRATION.md#limite-troca-de-marca-no-mesmo-aparelho).
 
