@@ -1,3 +1,7 @@
+### Outros
+
+- ci(ios): plugin React Native parado no DitoSDK 3.7 e ajustes do review (NOT-5549) (c073724)
+
 ### Correções
 
 - fix(react-native): android fixa o ditosdk 3.9.0 publicado (NOT-5550) (d6a5be9)
