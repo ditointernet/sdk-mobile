@@ -131,8 +131,12 @@ fi
 
 if [ "$PUBLISH_FLUTTER" = true ]; then
     echo "🎯 Publishing Flutter plugin to pub.dev..."
-    if [ -z "$PUB_CREDENTIALS" ]; then
-        echo "Error: PUB_CREDENTIALS not set" >&2
+    # No stored credential: pub.dev authenticates through automated publishing, with the
+    # GitHub Actions OIDC token that dart-lang/setup-dart registers as PUB_TOKEN in
+    # release-flutter.yml (needs id-token: write and the production environment).
+    # Without it pub falls back to an interactive OAuth login that never completes in CI.
+    if [ -z "$PUB_TOKEN" ]; then
+        echo "Error: PUB_TOKEN not set (run dart-lang/setup-dart with id-token: write first)" >&2
         FAILED_PROJECTS+=("flutter")
     else
         cd flutter
@@ -145,10 +149,6 @@ if [ "$PUBLISH_FLUTTER" = true ]; then
             SUCCESSFUL_PROJECTS+=("flutter")
             cd ..
         else
-            # Setup pub.dev credentials
-            mkdir -p "$HOME/.config/dart"
-            echo "$PUB_CREDENTIALS" > "$HOME/.config/dart/pub-credentials.json"
-
             # Run dry-run and capture output
             set +e
             DRY_RUN_OUTPUT=$(flutter pub publish --dry-run 2>&1)

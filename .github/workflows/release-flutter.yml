@@ -8,6 +8,10 @@ on:
 
 permissions:
   contents: write
+  # O pub.dev autentica o publish pelo token OIDC do GitHub Actions (automated
+  # publishing), sem segredo de conta pessoal. Configurado em pub.dev → dito_sdk →
+  # Admin: repo ditointernet/sdk-mobile, tag flutter-v{{version}}, environment production.
+  id-token: write
 
 # Precisa ser a mesma versão de `.github/workflows/flutter.yml`: publicar numa versão
 # de Flutter diferente da que validou o PR é como o pub.dev recebe um pacote que nunca
@@ -22,6 +26,8 @@ concurrency:
 jobs:
   release:
     runs-on: ubuntu-latest
+    # O pub.dev só aceita o token de um job neste environment (exigido na config dele).
+    environment: production
     steps:
       - uses: actions/checkout@v4
         with:
@@ -102,9 +108,17 @@ jobs:
           cd flutter
           flutter test
 
+      # Pede o token OIDC ao GitHub e o registra no pub como PUB_TOKEN. Fica logo antes
+      # do publish porque o token dura poucos minutos. O `flutter pub publish` lê o mesmo
+      # registro de tokens do Dart, então o Flutter fixado acima continua publicando.
+      - name: Set up pub.dev OIDC token
+        uses: dart-lang/setup-dart@v1
+
       - name: Publish Flutter
+        # Sem token, o pub cai no login interativo e espera para sempre (foi o que
+        # aconteceu na 3.4.1). O limite corta isso em vez de prender o runner.
+        timeout-minutes: 10
         env:
-          PUB_CREDENTIALS: ${{ secrets.PUB_CREDENTIALS }}
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GITHUB_ACTOR: ${{ github.actor }}
           VERSION_NAME: ${{ steps.version.outputs.version }}
