@@ -22,10 +22,16 @@ import io.mockk.slot
 import io.mockk.spyk
 import io.mockk.verify
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceUntilIdle
+import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.cancel
 import mobileingest.v1.Api
 import org.junit.After
@@ -311,6 +317,29 @@ class TrackerTest {
         assertThat(requests.single { r -> r.activitiesList.any { it.hasTrack() } }.userId).isEqualTo("u1")
         assertThat(requests.single { r -> r.activitiesList.any { it.hasTokenRegister() } }.userId).isEqualTo("u1")
         assertThat(requests.none { it.userId.isEmpty() }).isTrue()
+    }
+
+    @Test
+    fun `register in flight when the tracker closes should not confirm the token`() = testScope.runTest {
+        val gate = CompletableDeferred<Unit>()
+        coEvery { mockClient.activity(any()) } coAnswers {
+            withContext(NonCancellable) { gate.await() }
+            Api.Response.getDefaultInstance()
+        }
+        val closing = Tracker(
+            trackerOffline, mockClient, ActivityMapper(context), AnonymousState(context),
+            scope = CoroutineScope(StandardTestDispatcher(testScheduler) + SupervisorJob()),
+        )
+        closing.id = "user123"
+        closing.registerToken("token123")
+        runCurrent()
+
+        closing.close()
+        gate.complete(Unit)
+
+        advanceUntilIdle()
+        assertThat(AnonymousState(context).confirmedUserId).isNull()
+        assertThat(AnonymousState(context).confirmedToken).isNull()
     }
 
     @Test

@@ -108,6 +108,9 @@ object Dito {
      * Inicializa o SDK lendo `br.com.dito.API_KEY`, `br.com.dito.API_SECRET` (opcional) e
      * `br.com.dito.HIBRID_MODE` do AndroidManifest do app host.
      *
+     * Sem `br.com.dito.API_KEY` no manifest, usa a chave móvel gravada pelo último [init] em código;
+     * sem nenhuma das duas, lança [RuntimeException].
+     *
      * @param context Contexto da aplicação Android
      * @param options Configurações opcionais do SDK (debug, retry, etc.)
      */
@@ -126,7 +129,8 @@ object Dito {
                 configureTracker(context, options, resolvedApiKey, resolvedApiSecret, resolvedHibridMode)
             resolvedApiKey.isNotEmpty() ->
                 configureTrackerXApiKey(context, options, resolvedApiKey, resolvedHibridMode)
-            else ->
+            // As bridges (React Native, Flutter) chegam aqui sem chave no manifest: usam a do último init em código.
+            !configureFromStoredCredential(context, options) ->
                 throw RuntimeException("É preciso configurar API_KEY no AndroidManifest.")
         }
     }
@@ -139,8 +143,10 @@ object Dito {
      * `context.packageName` como bundle. Caso contrário, usa o modelo legado
      * (`platform_api_key` + `sha1_signature` da secret).
      *
-     * A credencial fica gravada no aparelho (a secret só como hash) para o processo aberto por um
-     * push com o app fechado, quando o manifest não traz `br.com.dito.API_KEY`.
+     * No fluxo X-Api-Key, a chave fica gravada no aparelho para o processo aberto por um push com o
+     * app fechado, quando o manifest não traz `br.com.dito.API_KEY`; ela não é secreta, vai no APK de
+     * quem usa o manifest. No modelo legado, nada que autentique vai para o disco: com o app fechado,
+     * o push só inicializa o SDK com a chave no manifest.
      *
      * @param context Contexto da aplicação Android
      * @param apiKey Chave da plataforma ou, no fluxo novo, valor da X-Api-Key
@@ -150,13 +156,16 @@ object Dito {
     fun init(context: Context?, apiKey: String, apiSecret: String = "", options: Options? = null) {
         applyOptions(options)
         if (context == null) throw RuntimeException("Context is not available")
+        // Antes de gravar: chave vazia não pode apagar a credencial que já estava no aparelho.
+        if (apiKey.isEmpty()) throw RuntimeException("API_KEY é obrigatório.")
         this.applicationContext = context.applicationContext
         val hibridMode = resolveHibridMode(context)
-        val hashedSecret = if (apiSecret.isEmpty()) "" else DitoSDKUtils.SHA1(apiSecret)
+        val credential = StoredCredential.of(apiKey, if (apiSecret.isEmpty()) "" else DitoSDKUtils.SHA1(apiSecret))
         // Gravada antes e no mesmo lock do initInBackground: um init do push que corre junto não monta
         // o Tracker com a chave anterior por cima deste.
         synchronized(this) {
-            DitoCredentialStore.save(context, StoredCredential(apiKey, hashedSecret))
+            forgetUserOfPreviousCredential(context, credential)
+            DitoCredentialStore.save(context, credential)
             if (apiSecret.isNotEmpty()) {
                 configureTracker(context, options, apiKey, apiSecret, hibridMode)
             } else {
@@ -177,17 +186,57 @@ object Dito {
             init(context, null)
             return
         }
-        val stored = DitoCredentialStore.load(context) ?: return
+        configureFromStoredCredential(context, null)
+    }
+
+    /**
+     * Apaga a credencial que o [init] em código gravou no aparelho e esquece o usuário e o token
+     * confirmados, para o próximo [init] identificar e cadastrar o token de novo. O SDK já
+     * inicializado continua com a credencial em uso; o que muda é o push tocado com o app fechado,
+     * que sem chave no manifest deixa de inicializar o SDK.
+     *
+     * Trocar de marca exige [unregisterDevice] do token antes, ainda com a marca anterior
+     * inicializada. O [logout] não descadastra o token: sem o [unregisterDevice], o token continua
+     * cadastrado na marca anterior.
+     *
+     * @param context Contexto da aplicação Android
+     */
+    @Synchronized
+    fun clearStoredCredential(context: Context) {
+        DitoCredentialStore.clear(context)
+        forgetConfirmedUser(context)
+    }
+
+    /** Monta o Tracker com a chave móvel do último [init] em código; `false` se ele foi no modelo legado ou não houve. */
+    // No mesmo lock do init em código, que grava a credencial antes de montar o Tracker: a lida aqui é
+    // sempre a do último init, e um init que chega depois monta o dele por cima.
+    @Synchronized
+    private fun configureFromStoredCredential(context: Context, options: Options?): Boolean {
+        val stored = DitoCredentialStore.load(context)?.takeIf { it.canAuthenticate } ?: return false
         this.applicationContext = context.applicationContext
-        val hibridMode = resolveHibridMode(context)
-        if (stored.hashedSecret.isEmpty()) {
-            configureTrackerXApiKey(context, null, stored.apiKey, hibridMode)
-            return
+        configureTrackerXApiKey(context, options, stored.apiKey, resolveHibridMode(context))
+        return true
+    }
+
+    // O token e o identify confirmados valem para o aparelho inteiro, não por marca: com outra credencial,
+    // o mesmo user_id ficaria sem identify e sem token na marca nova.
+    private fun forgetUserOfPreviousCredential(context: Context, credential: StoredCredential) {
+        val previous = DitoCredentialStore.load(context) ?: return
+        if (previous == credential) return
+        // Fechado antes: um cadastro da marca anterior ainda em voo não grava por cima do que foi zerado.
+        if (::tracker.isInitialized) {
+            tracker.close()
+            trackerSignature = null
         }
-        this.apiKey = stored.apiKey
-        this.apiSecret = stored.hashedSecret
-        this.hibridMode = hibridMode
-        configureLegacyTracker(context, null, stored.apiKey, stored.hashedSecret)
+        forgetConfirmedUser(context)
+    }
+
+    private fun forgetConfirmedUser(context: Context) {
+        AnonymousState(context.applicationContext).apply {
+            setConfirmed(null, null)
+            identifiedUserId = null
+            identifyMark = null
+        }
     }
 
     private fun resolveManifestApiKey(context: Context): String {
@@ -216,17 +265,8 @@ object Dito {
         if (apiKey.isEmpty() || apiSecret.isEmpty()) {
             throw RuntimeException("É preciso configurar API_KEY e API_SECRET no AndroidManifest.")
         }
-        configureLegacyTracker(context, options, apiKey, DitoSDKUtils.SHA1(apiSecret))
-    }
-
-    private fun configureLegacyTracker(
-        context: Context,
-        options: Options?,
-        apiKey: String,
-        hashedSecret: String,
-    ) {
-        val signature = "legacy:$apiKey:$hashedSecret:${context.packageName}"
-        configureTracker(options, signature, StoredCredential(apiKey, hashedSecret))
+        val hashedSecret = DitoSDKUtils.SHA1(apiSecret)
+        configureTracker(options, "legacy:$apiKey:$hashedSecret:${context.packageName}", apiKey, hashedSecret)
     }
 
     private fun configureTrackerXApiKey(
@@ -242,16 +282,16 @@ object Dito {
         this.apiSecret = ""
         this.hibridMode = hibridMode
         val signature = "x-api-key:$xApiKey:${context.packageName}"
-        configureTracker(options, signature, StoredCredential(xApiKey, ""))
+        configureTracker(options, signature, xApiKey, "")
     }
 
-    private fun createClient(options: Options?, credential: StoredCredential): MobileIngestClientInterface =
-        if (credential.hashedSecret.isEmpty()) {
-            MobileIngestClient.withXApiKey(credential.apiKey, applicationContext.packageName, options?.httpClientBuilder)
+    private fun createClient(options: Options?, apiKey: String, hashedSecret: String): MobileIngestClientInterface =
+        if (hashedSecret.isEmpty()) {
+            MobileIngestClient.withXApiKey(apiKey, applicationContext.packageName, options?.httpClientBuilder)
         } else {
             MobileIngestClient.withLegacyAuth(
-                credential.apiKey,
-                credential.hashedSecret,
+                apiKey,
+                hashedSecret,
                 applicationContext.packageName,
                 options?.httpClientBuilder,
             )
@@ -261,11 +301,12 @@ object Dito {
     private fun configureTracker(
         options: Options?,
         signature: String,
-        credential: StoredCredential,
+        apiKey: String,
+        hashedSecret: String,
     ) {
         val debug = options?.debug == true
         val retry = options?.retry ?: 5
-        val settings = "$retry:$debug"
+        val settings = "$retry:$debug:${options?.httpClientBuilder != null}"
         val keepsRunningTracker = options == null || (options.httpClientBuilder == null && settings == trackerSettings)
         if (::tracker.isInitialized && signature == trackerSignature && keepsRunningTracker) {
             trackerRetry.uploadEvents()
@@ -273,12 +314,12 @@ object Dito {
         }
         trackerSignature = null
         if (::tracker.isInitialized) tracker.close()
-        val client = createClient(options, credential)
+        val client = createClient(options, apiKey, hashedSecret)
         val mapper = ActivityMapper(applicationContext)
         val trackerOffline = TrackerOffline(applicationContext)
         tracker = Tracker(
             trackerOffline, client, mapper, AnonymousState(applicationContext),
-            debug = debug, activeCredential = credential,
+            debug = debug, activeCredential = StoredCredential.of(apiKey, hashedSecret),
         )
         // A passada adiada usa o mesmo critério de rede do gatilho. Atribuído antes do primeiro
         // uploadEvents, que é o que pode chegar a consultá-lo.
@@ -290,7 +331,7 @@ object Dito {
             mapper,
             retry,
             isOnline = { connectivityTrigger.isOnline() },
-        ) { createClient(options, it) }
+        ) { createClient(options, it.apiKey, "") }
         // applicationContext: o callback fica preso no ConnectivityManager até o close e não pode segurar uma Activity.
         connectivityTrigger = ConnectivityRetryTrigger(applicationContext, trackerRetry::uploadEventsOnReconnect)
         tracker.setTrackerRetry(trackerRetry)
@@ -431,7 +472,7 @@ object Dito {
         // `reference` fora da condição: está em retirada dos payloads e a atribuição
         // ancora em `user_id`. Enquanto ele estava aqui, campanha sem o campo não gerava
         // evento nenhum.
-        if (data.notificationId.isEmpty()) return
+        if (data.notificationId.isEmpty() || !::tracker.isInitialized) return
         tracker.notificationClick(
             data.notificationId,
             data.reference,
@@ -464,6 +505,8 @@ object Dito {
      * @param data Dados estruturados da notificação
      */
     fun processNotificationReceived(data: NotificationReadData) {
+        // Sem init (modo legado com o app fechado e sem chave no manifest) o evento se perde, sem derrubar o app.
+        if (!::tracker.isInitialized) return
         DitoNotificationHandler.processReceived(data, tracker)
     }
 
@@ -476,7 +519,7 @@ object Dito {
      * @return [NotificationResult] com id, reference e deepLink
      */
     fun notificationClick(userInfo: Map<String, String>, callback: ((String) -> Unit)? = null): NotificationResult {
-        val result = DitoNotificationHandler.handleClick(userInfo, callback, tracker)
+        val result = DitoNotificationHandler.handleClick(userInfo, callback, if (::tracker.isInitialized) tracker else null)
         notificationClickDataListener?.invoke(result)
         if (result.notificationId.isNotEmpty()) {
             markInboxAsRead(result.notificationId)

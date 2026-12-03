@@ -56,6 +56,8 @@ internal data class EventOff(
     val userId: String? = null,
     /** Chave com que a linha entrou na fila; nula nas gravadas antes da migração 7→8, que são da chave ativa. */
     val credential: StoredCredential? = null,
+    /** Hora, em epoch ms, em que a linha entrou na fila; nula nas gravadas antes da migração 7→8. */
+    val queuedAt: Long? = null,
 )
 
 internal data class IdentifyOff(
@@ -96,10 +98,23 @@ data class NotificationResult(
     val actionLabel: String = "",
     /** Custom data da campanha já decodificada; vazia quando a campanha não tem custom data. */
     val customData: Map<String, String> = emptyMap(),
-    /** Push `user_id`, the user the campaign was sent to; empty when the push has none. */
+    /** `user_id` do push, o usuário para quem a campanha foi enviada; vazio quando o push não tem. */
     val userId: String = "",
-    /** Dispatch `log_id`; empty when the push has none. */
+    /** `log_id` do disparo; vazio quando o push não tem. */
     val logId: String = "",
-    /** Campaign `notification_name`; empty when the push has none. */
+    /** `notification_name` da campanha; vazio quando o push não tem. */
     val notificationName: String = "",
-)
+) {
+    // Assinatura pública anterior, mantida para quem compilou contra o AAR antigo (sem NoSuchMethodError).
+    constructor(
+        notificationId: String,
+        reference: String,
+        deepLink: String,
+        actionId: String,
+        actionLabel: String,
+        customData: Map<String, String>,
+    ) : this(
+        notificationId, reference, deepLink, actionId, actionLabel, customData,
+        userId = "", logId = "", notificationName = "",
+    )
+}

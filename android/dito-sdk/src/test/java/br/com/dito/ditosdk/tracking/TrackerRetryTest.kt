@@ -12,6 +12,8 @@ import br.com.dito.ditosdk.NotificationReadOff
 import br.com.dito.ditosdk.StoredCredential
 import br.com.dito.ditosdk.service.ActivityMapper
 import br.com.dito.ditosdk.service.MobileIngestClientInterface
+import com.connectrpc.Code
+import com.connectrpc.ConnectException
 import com.google.common.truth.Truth.assertThat
 import io.mockk.coEvery
 import io.mockk.coVerify
@@ -24,6 +26,7 @@ import kotlinx.coroutines.test.TestCoroutineScheduler
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.advanceUntilIdle
+import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.cancel
 import mobileingest.v1.Api
@@ -468,6 +471,25 @@ class TrackerRetryTest {
     }
 
     @Test
+    fun `queued event of another key without owner should count the wait from when it was queued`() = testScope.runTest {
+        captureRequests("device-1")
+        val retry = otherKeyRetry(mutableListOf())
+        val waitLimit = TimeUnit.DAYS.toMillis(TrackerRetry.MAX_OTHER_KEY_WAIT_DAYS)
+        val oldMillis = System.currentTimeMillis() - waitLimit - TimeUnit.DAYS.toMillis(1)
+        val old = Date(oldMillis).formatToISO()
+        every { trackerOffline.getAllEvents() } returns listOf(
+            EventOff(1, "old-event-just-queued", "x", null, null, old, 0, credential = BRAND_A, queuedAt = System.currentTimeMillis()),
+            EventOff(2, "queued-long-ago", "x", null, null, old, 0, credential = BRAND_A, queuedAt = oldMillis),
+        )
+
+        retry.uploadEvents()
+        advanceUntilIdle()
+
+        verify(exactly = 0) { trackerOffline.delete(1, any()) }
+        verify { trackerOffline.delete(2, "Event") }
+    }
+
+    @Test
     fun `queued event without owner should go out with the current user when its key is active again`() =
         testScope.runTest {
             val requests = captureRequests("device-1")
@@ -523,6 +545,83 @@ class TrackerRetryTest {
         coVerify(exactly = 0) { mockClient.activity(any()) }
         assertThat(requestsA.single().userId).isEqualTo("seller-a")
         verify { trackerOffline.delete(1, "NotificationRead") }
+    }
+
+    @Test
+    fun `queued rows of another legacy key should wait without spending a try`() = testScope.runTest {
+        val requests = captureRequests("device-1")
+        val retry = TrackerRetry(tracker, trackerOffline, mockClient, ActivityMapper(context), 5, testScope) {
+            error("credencial legada não monta cliente do disco")
+        }
+        every { trackerOffline.getAllEvents() } returns listOf(
+            EventOff(1, "anon", "x", null, null, "t", 0, anonymous = true, credential = LEGACY_A),
+            EventOff(2, "owned", "y", null, null, "t", 0, userId = "seller-a", credential = LEGACY_A),
+        )
+        every { trackerOffline.getAllNotificationRead() } returns listOf(
+            NotificationReadOff(3, "click", "notif1", "seller-a", 0, credential = LEGACY_A),
+        )
+
+        retry.uploadEvents()
+        advanceUntilIdle()
+
+        assertThat(requests).isEmpty()
+        verify(exactly = 0) { trackerOffline.update(any(), any(), any()) }
+        verify(exactly = 0) { trackerOffline.delete(any(), any()) }
+    }
+
+    @Test
+    fun `queued rows of another legacy key should be dropped after the wait limit`() = testScope.runTest {
+        captureRequests("device-1")
+        val retry = TrackerRetry(tracker, trackerOffline, mockClient, ActivityMapper(context), 5, testScope) {
+            error("credencial legada não monta cliente do disco")
+        }
+        val waitLimit = TimeUnit.DAYS.toMillis(TrackerRetry.MAX_OTHER_KEY_WAIT_DAYS)
+        val old = Date(System.currentTimeMillis() - waitLimit - TimeUnit.DAYS.toMillis(1)).formatToISO()
+        val recent = Date(System.currentTimeMillis() - waitLimit + TimeUnit.DAYS.toMillis(1)).formatToISO()
+        every { trackerOffline.getAllEvents() } returns listOf(
+            EventOff(1, "old-owned", "x", null, null, old, 0, userId = "seller-a", credential = LEGACY_A),
+            EventOff(2, "recent-owned", "x", null, null, recent, 0, userId = "seller-a", credential = LEGACY_A),
+            EventOff(3, "old-anon", "x", null, null, old, 0, anonymous = true, credential = LEGACY_A),
+        )
+        every { trackerOffline.getAllNotificationRead() } returns listOf(
+            NotificationReadOff(4, "old-click", "n1", "seller-a", 0, timestamp = old, credential = LEGACY_A),
+            NotificationReadOff(5, "recent-click", "n2", "seller-a", 0, timestamp = recent, credential = LEGACY_A),
+        )
+
+        retry.uploadEvents()
+        advanceUntilIdle()
+
+        verify { trackerOffline.delete(1, "Event") }
+        verify { trackerOffline.delete(3, "Event") }
+        verify { trackerOffline.delete(4, "NotificationRead") }
+        verify(exactly = 0) { trackerOffline.delete(2, any()) }
+        verify(exactly = 0) { trackerOffline.delete(5, any()) }
+    }
+
+    @Test
+    fun `queued rows of a legacy key should go out when its key is active again`() = testScope.runTest {
+        val requests = captureRequests("device-1")
+        val mapper = ActivityMapper(context)
+        val trackerA = Tracker(
+            trackerOffline, mockClient, mapper, AnonymousState(context), scope = testScope, activeCredential = LEGACY_A,
+        )
+        trackerA.id = "seller-a"
+        val retry = TrackerRetry(trackerA, trackerOffline, mockClient, mapper, 5, testScope) {
+            error("a chave da linha é a ativa")
+        }
+        every { trackerOffline.getAllEvents() } returns listOf(
+            EventOff(1, "owned", "x", null, null, "t", 0, userId = "seller-a", credential = LEGACY_A),
+        )
+        every { trackerOffline.getAllNotificationRead() } returns listOf(
+            NotificationReadOff(2, "click", "notif1", "seller-a", 0, credential = LEGACY_A),
+        )
+
+        retry.uploadEvents()
+        advanceUntilIdle()
+
+        assertThat(requests.flatMap { it.activitiesList }.map { it.id }).containsAtLeast("owned", "click")
+        verify { trackerOffline.delete(1, "Event") }
+        verify { trackerOffline.delete(2, "NotificationRead") }
     }
 
     @Test
@@ -848,7 +947,7 @@ class TrackerRetryTest {
         val requests: MutableList<Api.Request>,
     )
 
-    private fun tokenSetup(registerLatency: Long = 0, identifyLatency: Long = 0): TokenSetup {
+    private fun tokenSetup(registerLatency: Long = 0, identifyLatency: Long = 0, pingLatency: Long = 0): TokenSetup {
         Settings.Secure.putString(context.contentResolver, Settings.Secure.ANDROID_ID, "device-1")
         val offline = TrackerOffline(context, useInMemoryDatabase = true, allowMainThreadQueries = true)
         val requests = mutableListOf<Api.Request>()
@@ -856,7 +955,8 @@ class TrackerRetryTest {
             val request = firstArg<Api.Request>()
             if (request.activitiesList.any { it.hasTokenRegister() }) delay(registerLatency)
             if (request.activitiesList.any { it.hasIdentify() }) delay(identifyLatency)
-            if (!online) throw IOException("offline")
+            if (request.activitiesList.any { it.hasTokenPing() }) delay(pingLatency)
+            if (!online) throw ConnectException(Code.UNAVAILABLE, "offline")
             requests += request
             Api.Response.getDefaultInstance()
         }
@@ -945,6 +1045,132 @@ class TrackerRetryTest {
         assertThat(activities.map { it.hasTokenRegister() to it.hasTokenPing() })
             .containsExactly(true to false, false to true).inOrder()
     }
+
+    @Test
+    fun `token register always refused should respect the queue backoff and go out once accepted`() = testScope.runTest {
+        val setup = tokenSetup()
+        setup.tracker.setTrackerRetry(setup.retry)
+        var accepting = false
+        var refused = 0
+        coEvery { mockClient.activity(any()) } coAnswers {
+            val request = firstArg<Api.Request>()
+            if (!accepting && request.activitiesList.any { it.hasTokenRegister() }) {
+                refused++
+                throw ConnectException(Code.UNAVAILABLE, "recusado")
+            }
+            setup.requests += request
+            Api.Response.getDefaultInstance()
+        }
+
+        setup.tracker.registerToken("T1")
+        runCurrent()
+        val refusedLive = refused
+        repeat(10) {
+            setup.retry.uploadEvents()
+            advanceTimeBy(1_000)
+        }
+        val refusedInBackoff = refused
+        advanceTimeBy(TrackerRetry.BACKOFF_MS)
+        val refusedAfterBackoff = refused
+        accepting = true
+        setup.retry.uploadEvents()
+        advanceUntilIdle()
+
+        assertThat(refusedLive).isEqualTo(2)
+        assertThat(refusedInBackoff).isEqualTo(2)
+        assertThat(refusedAfterBackoff).isEqualTo(3)
+        assertThat(tokenActivities(setup.requests)).containsExactly("register:T1")
+    }
+
+    @Test
+    fun `token refused right after the pending identify should be tried once per pass`() = testScope.runTest {
+        val setup = tokenSetup()
+        AnonymousState(context).lastToken = "T1"
+        setup.offline.identify(Identify("user123"), send = false)
+        var refused = 0
+        coEvery { mockClient.activity(any()) } coAnswers {
+            val request = firstArg<Api.Request>()
+            if (request.activitiesList.any { it.hasTokenRegister() }) {
+                refused++
+                throw ConnectException(Code.UNAVAILABLE, "recusado")
+            }
+            setup.requests += request
+            Api.Response.getDefaultInstance()
+        }
+
+        setup.retry.uploadEvents()
+        runCurrent()
+        val refusedInPass = refused
+        setup.retry.uploadEvents()
+        advanceTimeBy(1_000)
+
+        assertThat(setup.requests.flatMap { it.activitiesList }.count { it.hasIdentify() }).isEqualTo(1)
+        assertThat(refusedInPass).isEqualTo(1)
+        assertThat(refused).isEqualTo(1)
+    }
+
+    private fun tokenActivities(requests: List<Api.Request>): List<String> =
+        requests.flatMap { it.activitiesList }.mapNotNull {
+            when {
+                it.hasTokenRegister() -> "register:${it.tokenRegister.token}"
+                it.hasTokenPing() -> "ping:${it.tokenPing.token}"
+                else -> null
+            }
+        }
+
+    /** Ping de T1 no ar (100 ms), levando o identify pendente do usuário no mesmo request. */
+    private fun TestScope.pingWithPendingIdentify(results: MutableList<Tracker.OperationStatus?>): TokenSetup {
+        val setup = tokenSetup(pingLatency = 100)
+        setup.tracker.registerToken("T1")
+        advanceUntilIdle()
+        setup.offline.identify(Identify("user123"), send = false)
+        setup.tracker.registerToken("T1") { status, _ -> results += status }
+        advanceTimeBy(10)
+        return setup
+    }
+
+    @Test
+    fun `token rotated during a ping that took the pending identify should go out as register`() = testScope.runTest {
+        val results = mutableListOf<Tracker.OperationStatus?>()
+        val setup = pingWithPendingIdentify(results)
+
+        setup.tracker.registerToken("T2") { status, _ -> results += status }
+        advanceUntilIdle()
+
+        assertThat(results).containsExactly(Tracker.OperationStatus.SENT, Tracker.OperationStatus.SENT)
+        assertThat(tokenActivities(setup.requests)).containsExactly("register:T1", "ping:T1", "register:T2").inOrder()
+    }
+
+    @Test
+    fun `logout and identify during a ping that took the pending identify should register the token again`() =
+        testScope.runTest {
+            val results = mutableListOf<Tracker.OperationStatus?>()
+            val setup = pingWithPendingIdentify(results)
+
+            setup.tracker.logout()
+            setup.tracker.identify(Identify("user123")) { status, _ -> results += status }
+            advanceUntilIdle()
+
+            assertThat(results).containsExactly(Tracker.OperationStatus.SENT, Tracker.OperationStatus.SENT)
+            assertThat(tokenActivities(setup.requests)).containsExactly("register:T1", "ping:T1", "register:T1").inOrder()
+        }
+
+    @Test
+    fun `queue should keep draining after a token rotated during a ping that took the pending identify`() =
+        testScope.runTest {
+            val setup = pingWithPendingIdentify(mutableListOf())
+            setup.tracker.registerToken("T2")
+            advanceUntilIdle()
+            setup.retry.uploadEvents()
+            advanceUntilIdle()
+
+            setup.offline.event(Event("depois-do-token"), "act-1", "2026-12-03T10:00:00.000Z", userId = "user123")
+            setup.retry.uploadEvents()
+            advanceUntilIdle()
+
+            assertThat(setup.requests.flatMap { it.activitiesList }.filter { it.hasTrack() }.map { it.id }).containsExactly("act-1")
+            assertThat(setup.offline.getAllEvents().orEmpty()).isEmpty()
+        }
 
     @Test
     fun `checkNotificationRead should resend log id and name with the click`() = testScope.runTest {
@@ -1084,6 +1310,36 @@ class TrackerRetryTest {
         advanceTimeBy(1_001)
         assertThat(requests).hasSize(2)
         verify { trackerOffline.update(1, 2, "Event") }
+    }
+
+    @Test
+    fun `failure of another key rows should not arm the backoff of the active key queue`() = testScope.runTest {
+        captureRequests("device-1")
+        val attemptsA = mutableListOf<Api.Request>()
+        val clientA = mockk<MobileIngestClientInterface>()
+        coEvery { clientA.activity(capture(attemptsA)) } throws IOException("marca A fora do ar")
+        val retry = TrackerRetry(
+            tracker, trackerOffline, mockClient, ActivityMapper(context), 5, testScope,
+            isOnline = { online },
+            now = { testScope.testScheduler.currentTime },
+            clientFor = { clientA },
+        )
+        every { trackerOffline.getAllEvents() } returns listOf(
+            EventOff(1, "owned-a", "x", null, null, "t", 0, userId = "seller-a", credential = BRAND_A),
+        )
+        every { trackerOffline.getAllNotificationRead() } returns listOf(
+            NotificationReadOff(2, "click-a", "n1", "seller-a", 0, credential = BRAND_A),
+        )
+
+        retry.uploadEvents()
+        advanceTimeBy(1_000)
+        retry.uploadEvents()
+        advanceTimeBy(1_000)
+
+        assertThat(attemptsA.count { r -> r.activitiesList.any { it.id == "owned-a" } }).isEqualTo(2)
+        assertThat(attemptsA.count { r -> r.activitiesList.any { it.id == "click-a" } }).isEqualTo(2)
+        verify { trackerOffline.update(1, 1, "Event") }
+        verify { trackerOffline.update(2, 1, "NotificationRead") }
     }
 
     @Test
@@ -1928,8 +2184,9 @@ class TrackerRetryTest {
     }
 
     private companion object {
-        val BRAND_A = StoredCredential("brand-a-key", "hash-a")
-        val BRAND_B = StoredCredential("brand-b-key", "hash-b")
+        val BRAND_A = StoredCredential("brand-a-key", "")
+        val BRAND_B = StoredCredential("brand-b-key", "")
+        val LEGACY_A = StoredCredential.of("brand-a-key", "hash-a")
         const val NOTIF_JSON = """{"dispatch_id":"log1","notification_id":"n1","notification_name":"Campanha"}"""
     }
 }

@@ -5,6 +5,8 @@ import android.content.pm.ApplicationInfo
 import android.content.pm.PackageManager
 import android.provider.Settings
 import androidx.test.core.app.ApplicationProvider
+import br.com.dito.ditosdk.service.MobileIngestClient
+import br.com.dito.ditosdk.tracking.AnonymousState
 import br.com.dito.ditosdk.tracking.TrackerRetry
 import br.com.dito.ditosdk.utils.DitoSDKUtils
 import com.google.common.truth.Truth.assertThat
@@ -17,7 +19,9 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import java.util.concurrent.CountDownLatch
+import java.util.concurrent.CyclicBarrier
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
 import kotlin.concurrent.thread
 import kotlin.test.assertFailsWith
 
@@ -188,6 +192,17 @@ class DitoTest {
     }
 
     @Test
+    fun `init in code with the running key but another stored key should not keep the closed tracker`() {
+        val manifest = manifestContextWithStoredKey(apiKey = "key", apiSecret = "secret")
+        Dito.init(manifest, null)
+        val tracker = currentTracker()
+
+        Dito.init(manifest, "key", "secret", null)
+
+        assertThat(currentTracker()).isNotSameInstanceAs(tracker)
+    }
+
+    @Test
     fun `init with new options replaces the tracker`() {
         Dito.init(manifestContext(apiKey = "key", apiSecret = "secret"), null)
         val tracker = currentTracker()
@@ -241,13 +256,61 @@ class DitoTest {
     }
 
     @Test
-    fun `init in code with secret stores only the secret hash`() {
+    fun `init in code with secret stores only the fingerprint, which does not authenticate`() {
         Dito.init(context, "key", "raw-secret")
 
         val stored = context.getSharedPreferences(DitoCredentialStore.PREFERENCES_NAME, Context.MODE_PRIVATE).all
         assertThat(DitoCredentialStore.load(context))
-            .isEqualTo(StoredCredential("key", DitoSDKUtils.SHA1("raw-secret")))
-        assertThat(stored.values).doesNotContain("raw-secret")
+            .isEqualTo(StoredCredential("key", DitoSDKUtils.SHA1(DitoSDKUtils.SHA1("raw-secret"))))
+        assertThat(stored.values).containsNoneOf("raw-secret", DitoSDKUtils.SHA1("raw-secret"))
+    }
+
+    @Test
+    fun `init in code with secret of another brand forgets the user of the previous one`() {
+        Dito.init(context, "brand-a-key", "secret-a")
+        val state = AnonymousState(context)
+        state.setConfirmed("seller-x", "token-1")
+        state.identifiedUserId = "seller-x"
+
+        Dito.init(context, "brand-b-key", "secret-b")
+
+        assertThat(listOf(state.confirmedUserId, state.identifiedUserId)).containsExactly(null, null)
+    }
+
+    @Test
+    fun `init in code with only the secret changed forgets the user`() {
+        Dito.init(context, "brand-a-key", "secret-a")
+        val state = AnonymousState(context)
+        state.setConfirmed("seller-x", "token-1")
+
+        Dito.init(context, "brand-a-key", "secret-b")
+
+        assertThat(state.confirmedUserId).isNull()
+    }
+
+    @Test
+    fun `push received and clicked without init should not crash and still deliver the deeplink`() {
+        setField("tracker", null)
+        val push = mapOf("notification" to "n1", "reference" to "r1", "user_id" to "seller-x", "deeplink" to "dito://metas")
+        var deeplink: String? = null
+
+        Dito.notificationRead(push)
+        Dito.notificationClick(push)
+        val result = Dito.notificationClick(push) { deeplink = it }
+
+        assertThat(deeplink).isEqualTo("dito://metas")
+        assertThat(result.notificationId).isEqualTo("n1")
+    }
+
+    @Test
+    fun `init in code with the same secret keeps the user`() {
+        Dito.init(context, "brand-a-key", "secret-a")
+        val state = AnonymousState(context)
+        state.setConfirmed("seller-x", "token-1")
+
+        Dito.init(context, "brand-a-key", "secret-a")
+
+        assertThat(state.confirmedUserId).isEqualTo("seller-x")
     }
 
     @Test
@@ -255,6 +318,16 @@ class DitoTest {
         assertFailsWith<RuntimeException> { Dito.init(context, "") }
 
         assertThat(DitoCredentialStore.load(context)).isNull()
+    }
+
+    @Test
+    fun `init in code without a key keeps the stored credential`() {
+        DitoCredentialStore.save(context, StoredCredential("stored-key", "stored-hash"))
+
+        assertFailsWith<RuntimeException> { Dito.init(context, "") }
+        assertFailsWith<RuntimeException> { Dito.init(context, "", "secret") }
+
+        assertThat(DitoCredentialStore.load(context)).isEqualTo(StoredCredential("stored-key", "stored-hash"))
     }
 
     @Test
@@ -289,13 +362,41 @@ class DitoTest {
     }
 
     @Test
-    fun `background init without manifest uses the stored legacy hash`() {
-        DitoCredentialStore.save(context, StoredCredential("key", "hashed"))
+    fun `background init without manifest does not init from a stored legacy credential`() {
+        Dito.init(context, "key", "secret")
+        setField("trackerSignature", null)
 
         Dito.initInBackground(context)
 
+        assertThat(currentSignature()).isNull()
+    }
+
+    @Test
+    fun `init without manifest key should use the stored mobile key, as the bridges call it`() {
+        DitoCredentialStore.save(context, StoredCredential("stored-key", ""))
+
+        Dito.init(context, null)
+
         assertThat(Dito.isInitialized()).isTrue()
-        assertThat(currentSignature()).isEqualTo("legacy:key:hashed:${context.packageName}")
+        assertThat(currentSignature()).isEqualTo("x-api-key:stored-key:${context.packageName}")
+    }
+
+    @Test
+    fun `init without manifest key should throw with only a stored legacy credential`() {
+        DitoCredentialStore.save(context, StoredCredential.of("key", DitoSDKUtils.SHA1("secret")))
+
+        assertFailsWith<RuntimeException> { Dito.init(context, null) }
+
+        assertThat(Dito.isInitialized()).isFalse()
+        assertThat(currentSignature()).isNull()
+    }
+
+    @Test
+    fun `init without manifest key and without stored credential should still throw`() {
+        assertFailsWith<RuntimeException> { Dito.init(context, null) }
+
+        assertThat(Dito.isInitialized()).isFalse()
+        assertThat(currentSignature()).isNull()
     }
 
     @Test
@@ -346,6 +447,23 @@ class DitoTest {
         assertThat(currentSignature()).isNull()
     }
 
+    @Test
+    fun `clearStoredCredential erases the stored credential and the confirmed user`() {
+        DitoCredentialStore.save(context, StoredCredential("brand-a-key", ""))
+        val state = AnonymousState(context)
+        state.setConfirmed("seller-x", "token-1")
+        state.identifiedUserId = "seller-x"
+        state.identifyMark = "device-1|versao"
+
+        Dito.clearStoredCredential(context)
+
+        assertThat(DitoCredentialStore.load(context)).isNull()
+        assertThat(listOf(state.confirmedUserId, state.confirmedToken, state.identifiedUserId, state.identifyMark))
+            .containsExactly(null, null, null, null)
+        Dito.initInBackground(context)
+        assertThat(currentSignature()).isNull()
+    }
+
     private fun activeCredentialOfCurrentTracker(): StoredCredential? {
         val tracker = currentTracker()!!
         val field = tracker.javaClass.getDeclaredField("activeCredential")
@@ -371,11 +489,11 @@ class DitoTest {
     }
 
     @Test
-    fun `manifest init with key and secret should build the tracker with the key and the secret hash`() {
+    fun `manifest init with key and secret should build the tracker with the key and the secret fingerprint`() {
         Dito.init(manifestContextWithStoredKey(apiKey = "manifest-key", apiSecret = "secret"), Options())
 
         assertThat(activeCredentialOfCurrentTracker())
-            .isEqualTo(StoredCredential("manifest-key", DitoSDKUtils.SHA1("secret")))
+            .isEqualTo(StoredCredential("manifest-key", DitoSDKUtils.SHA1(DitoSDKUtils.SHA1("secret"))))
     }
 
     @Test
@@ -385,6 +503,44 @@ class DitoTest {
         Dito.init(context, "code-key", options = Options())
 
         assertThat(activeCredentialOfCurrentTracker()).isEqualTo(StoredCredential("code-key", ""))
+    }
+
+    @Test
+    fun `concurrent inits with the same credentials build a single tracker`() {
+        val clientsBuilt = AtomicInteger()
+        mockkObject(MobileIngestClient.Companion)
+        every { MobileIngestClient.withLegacyAuth(any(), any(), any(), any()) } answers {
+            clientsBuilt.incrementAndGet()
+            Thread.sleep(100)
+            callOriginal()
+        }
+        val threads = 8
+        val start = CyclicBarrier(threads)
+        try {
+            val inits = List(threads) { index ->
+                thread {
+                    val context = manifestContext(apiKey = "key", apiSecret = "secret")
+                    start.await(5, TimeUnit.SECONDS)
+                    if (index % 2 == 0) Dito.init(context, null) else Dito.init(context, "key", "secret", null)
+                }
+            }
+            inits.forEach { it.join(10_000) }
+        } finally {
+            unmockkObject(MobileIngestClient.Companion)
+        }
+
+        assertThat(clientsBuilt.get()).isEqualTo(1)
+        assertThat(Dito.isInitialized()).isTrue()
+    }
+
+    @Test
+    fun `init without the custom http client replaces the tracker built with it`() {
+        Dito.init(manifestContext(apiKey = "key", apiSecret = "secret"), "key", "secret", Options(httpClientBuilder = { }))
+        val tracker = currentTracker()
+
+        Dito.init(manifestContext(apiKey = "key", apiSecret = "secret"), "key", "secret", Options())
+
+        assertThat(currentTracker()).isNotSameInstanceAs(tracker)
     }
 
     private fun manifestContext(apiKey: String?, apiSecret: String?): Context {
@@ -545,6 +701,24 @@ class DitoTest {
         assertThat(result.userId).isEqualTo("user123")
         assertThat(result.logId).isEqualTo("log123")
         assertThat(result.notificationName).isEqualTo("Metas da semana")
+    }
+
+    @Test
+    fun `notificationClick should return empty user, log and notification name when push has none`() {
+        initializeDito()
+
+        val result = Dito.notificationClick(
+            mapOf(
+                "notification" to "notif123",
+                "reference" to "ref123",
+                "deeplink" to "app://metas",
+            ),
+            null,
+        )
+
+        assertThat(result.userId).isEmpty()
+        assertThat(result.logId).isEmpty()
+        assertThat(result.notificationName).isEmpty()
     }
 
     @Test

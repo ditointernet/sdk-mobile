@@ -68,7 +68,7 @@ internal class TrackerOffline(
                 customDataJson = customJson,
                 send = send,
                 apiKey = credential?.apiKey,
-                hashedSecret = credential?.hashedSecret,
+                secretFingerprint = credential?.secretFingerprint,
             )
             // Um identify só no disco: o arranque restaura a primeira linha.
             database.runInTransaction {
@@ -118,7 +118,8 @@ internal class TrackerOffline(
                     anonymous = anonymous,
                     userId = userId,
                     apiKey = credential?.apiKey,
-                    hashedSecret = credential?.hashedSecret,
+                    secretFingerprint = credential?.secretFingerprint,
+                    queuedAt = System.currentTimeMillis(),
                 ),
             )
         } catch (e: Exception) {
@@ -165,7 +166,8 @@ internal class TrackerOffline(
                     it.retry,
                     it.anonymous,
                     it.userId,
-                    credentialOf(it.apiKey, it.hashedSecret),
+                    credentialOf(it.apiKey, it.secretFingerprint),
+                    it.queuedAt,
                 )
             }
         } catch (e: Exception) {
@@ -190,7 +192,7 @@ internal class TrackerOffline(
                     it.logId.orEmpty(),
                     it.notificationName.orEmpty(),
                     it.timestamp,
-                    credentialOf(it.apiKey, it.hashedSecret),
+                    credentialOf(it.apiKey, it.secretFingerprint),
                 )
             }
         } catch (e: Exception) {
@@ -210,7 +212,7 @@ internal class TrackerOffline(
                 location = identify.location,
                 customDataJson = identify.customDataJson,
                 send = identify.send,
-                credential = credentialOf(identify.apiKey, identify.hashedSecret),
+                credential = credentialOf(identify.apiKey, identify.secretFingerprint),
             )
         } catch (e: Exception) {
             return null
@@ -239,7 +241,7 @@ internal class TrackerOffline(
                     notificationName = notificationName,
                     timestamp = timestamp,
                     apiKey = credential?.apiKey,
-                    hashedSecret = credential?.hashedSecret,
+                    secretFingerprint = credential?.secretFingerprint,
                 ),
             )
         } catch (e: Exception) {
@@ -247,9 +249,9 @@ internal class TrackerOffline(
         }
     }
 
-    private fun credentialOf(apiKey: String?, hashedSecret: String?): StoredCredential? {
+    private fun credentialOf(apiKey: String?, secretFingerprint: String?): StoredCredential? {
         if (apiKey.isNullOrEmpty()) return null
-        return StoredCredential(apiKey, hashedSecret.orEmpty())
+        return StoredCredential(apiKey, secretFingerprint.orEmpty())
     }
 
     private fun clickDataFromJson(json: String?): Map<String, String> {

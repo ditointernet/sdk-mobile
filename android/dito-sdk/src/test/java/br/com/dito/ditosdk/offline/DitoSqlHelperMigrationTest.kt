@@ -181,19 +181,19 @@ class DitoSqlHelperMigrationTest {
             val event = room.eventDao().getAll().single()
             assertThat(event.action).isEqualTo("venda")
             assertThat(event.retry).isEqualTo(3)
-            assertThat(listOf(event.apiKey, event.hashedSecret)).containsExactly(null, null)
+            assertThat(listOf(event.apiKey, event.secretFingerprint)).containsExactly(null, null)
 
             val notification = room.notificationDao().getAll().single()
             assertThat(notification.notificationId).isEqualTo("notif1")
             assertThat(notification.dataJson).isEqualTo("{\"action_id\":\"a\"}")
-            assertThat(listOf(notification.apiKey, notification.hashedSecret)).containsExactly(null, null)
+            assertThat(listOf(notification.apiKey, notification.secretFingerprint)).containsExactly(null, null)
         } finally {
             room.close()
         }
     }
 
     @Test
-    fun `migration 7 to 8 adds the key keeping owner, identify and click time`() {
+    fun `migration 7 to 8 adds the key and the queue time keeping owner, identify and click time`() {
         openV4Database().use { db ->
             OFFLINE_MIGRATION_4_5.migrate(db)
             OFFLINE_MIGRATION_5_6.migrate(db)
@@ -218,9 +218,10 @@ class DitoSqlHelperMigrationTest {
             val event = room.eventDao().getAll().single()
             assertThat(event.userId).isEqualTo("user1")
             assertThat(event.apiKey).isNull()
+            assertThat(event.queuedAt).isNull()
             val notification = room.notificationDao().getAll().single()
             assertThat(notification.timestamp).isEqualTo("clicked")
-            assertThat(notification.hashedSecret).isNull()
+            assertThat(notification.secretFingerprint).isNull()
             val identify = room.identifyDao().getAll().single()
             assertThat(identify._id).isEqualTo("user1")
             assertThat(identify.send).isFalse()
