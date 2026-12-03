@@ -124,8 +124,9 @@ internal class TrackerRetry(
     }
 
     /**
-     * `true` se algum envio falhou: gastou tentativa ou, no reenvio do token, só arma a espera da fila;
-     * `null` se a passada não rodou.
+     * `true` se algum envio da chave ativa falhou: gastou tentativa ou, no reenvio do token, só arma a
+     * espera da fila; `null` se a passada não rodou. Falha de linha de outra chave gasta a tentativa
+     * dela, mas não arma a espera: a chave ativa pode estar respondendo.
      */
     private suspend fun runPass(): Boolean? {
         // Sem device_id nada sai nem gasta tentativa; a fila só é podada até ele aparecer.
@@ -221,7 +222,8 @@ internal class TrackerRetry(
         }
 
         val (otherKey, active) = live.partition { isOtherKey(it.credential) }
-        var failed = sendOtherKeyEvents(otherKey)
+        sendOtherKeyEvents(otherKey)
+        var failed = false
         val (anonymous, owned) = active.partition { it.anonymous }
         if (anonymous.isNotEmpty() && !sendEventsBatch(anonymous, null)) failed = true
         // Cada linha sai com o user_id de quando entrou na fila; as anteriores à coluna, com o atual.
@@ -248,15 +250,11 @@ internal class TrackerRetry(
 
     // Linha de outra chave sem user_id esperava o identify, que é daquela chave: fica parada, sem gastar
     // tentativa, até ela voltar a ser a ativa ou passar de MAX_OTHER_KEY_WAIT_DAYS.
-    private suspend fun sendOtherKeyEvents(rows: List<EventOff>): Boolean {
+    private suspend fun sendOtherKeyEvents(rows: List<EventOff>) {
         val (sendable, waiting) = rows.partition { it.anonymous || it.userId != null }
         dropStaleWaiting(waiting)
-        var failed = false
         sendable.groupBy { it.credential!! to it.userId }
-            .forEach { (key, batch) ->
-                if (!sendEventsBatch(batch, key.second, otherKeyClientOf(key.first))) failed = true
-            }
-        return failed
+            .forEach { (key, batch) -> sendEventsBatch(batch, key.second, otherKeyClientOf(key.first)) }
     }
 
     private fun dropStaleWaiting(rows: List<EventOff>) {
@@ -343,8 +341,9 @@ internal class TrackerRetry(
         val (withOwner, legacy) = notifications.filter { it.retry < maxRetry }.partition { it.identifier.isNotEmpty() }
         var failed = false
         withOwner.groupBy { it.credential to it.identifier }.forEach { (key, rows) ->
-            val rowClient = key.first?.takeIf(::isOtherKey)?.let(::otherKeyClientOf) ?: client
-            if (!sendNotificationsBatch(rows, key.second, rowClient)) failed = true
+            val otherKeyClient = key.first?.takeIf(::isOtherKey)?.let(::otherKeyClientOf)
+            val sent = sendNotificationsBatch(rows, key.second, otherKeyClient ?: client)
+            if (!sent && otherKeyClient == null) failed = true
         }
         if (legacy.isEmpty()) return failed
 

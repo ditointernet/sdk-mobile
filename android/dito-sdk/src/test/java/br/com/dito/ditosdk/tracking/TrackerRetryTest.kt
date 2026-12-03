@@ -1106,6 +1106,36 @@ class TrackerRetryTest {
     }
 
     @Test
+    fun `failure of another key rows should not arm the backoff of the active key queue`() = testScope.runTest {
+        captureRequests("device-1")
+        val attemptsA = mutableListOf<Api.Request>()
+        val clientA = mockk<MobileIngestClientInterface>()
+        coEvery { clientA.activity(capture(attemptsA)) } throws IOException("marca A fora do ar")
+        val retry = TrackerRetry(
+            tracker, trackerOffline, mockClient, ActivityMapper(context), 5, testScope,
+            isOnline = { online },
+            now = { testScope.testScheduler.currentTime },
+            clientFor = { clientA },
+        )
+        every { trackerOffline.getAllEvents() } returns listOf(
+            EventOff(1, "owned-a", "x", null, null, "t", 0, userId = "seller-a", credential = BRAND_A),
+        )
+        every { trackerOffline.getAllNotificationRead() } returns listOf(
+            NotificationReadOff(2, "click-a", "n1", "seller-a", 0, credential = BRAND_A),
+        )
+
+        retry.uploadEvents()
+        advanceTimeBy(1_000)
+        retry.uploadEvents()
+        advanceTimeBy(1_000)
+
+        assertThat(attemptsA.count { r -> r.activitiesList.any { it.id == "owned-a" } }).isEqualTo(2)
+        assertThat(attemptsA.count { r -> r.activitiesList.any { it.id == "click-a" } }).isEqualTo(2)
+        verify { trackerOffline.update(1, 1, "Event") }
+        verify { trackerOffline.update(2, 1, "NotificationRead") }
+    }
+
+    @Test
     fun `scheduled pass should not run without network nor spend attempts`() = testScope.runTest {
         val requests = failingEventQueue()
         trackerRetry.uploadEvents()
