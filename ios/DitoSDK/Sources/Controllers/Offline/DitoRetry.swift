@@ -3,7 +3,41 @@ import Foundation
 
 class DitoRetry {
 
-    private static let maxRetries: Int16 = 5
+    private enum Owner {
+        case anonymous
+        case user(String)
+    }
+
+    static let maxRetries: Int16 = 5
+
+    private static let passLock = NSLock()
+    private static var passRunning = false
+    private static var nextPassRetry: DitoRetry?
+    private static var nextPassIgnoresFailuresSince: TimeInterval?
+    // Monotonic, not wall clock: a clock set back would stretch the backoff. Keeps counting while the device sleeps.
+    private static var lastFailureAt: TimeInterval?
+    private static var passFailures = 0
+    private static var scheduledPass: DispatchWorkItem?
+    private static var scheduledPassGeneration = 0
+    private static var passEpoch = 0
+    static let failureBackoff: TimeInterval = 60
+    #if DEBUG
+    static var now: () -> TimeInterval = DitoRetry.monotonicNow
+    static var schedulePass: (TimeInterval, DispatchWorkItem) -> Void = DitoRetry.defaultSchedulePass
+    static var isOnline: () -> Bool = { Dito.isOnline }
+    #else
+    private static let isOnline: () -> Bool = { Dito.isOnline }
+    static let now: () -> TimeInterval = DitoRetry.monotonicNow
+    private static let schedulePass: (TimeInterval, DispatchWorkItem) -> Void = DitoRetry.defaultSchedulePass
+    #endif
+
+    private static func monotonicNow() -> TimeInterval {
+        TimeInterval(clock_gettime_nsec_np(CLOCK_MONOTONIC)) / 1e9
+    }
+
+    private static func defaultSchedulePass(_ delay: TimeInterval, _ work: DispatchWorkItem) {
+        DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: work)
+    }
 
     private var identifyOffline: DitoIdentifyOffline
     private var trackOffline: DitoTrackOffline
@@ -23,23 +57,189 @@ class DitoRetry {
         self.client = client ?? MobileIngestClient.buildFromDitoConfig()
     }
 
-    func loadOffline() {
+    // One pass at a time across instances so no row goes twice; a call mid-pass queues one more pass.
+    // `ignoringBackoff`: a network change, so an earlier failure says nothing about this pass.
+    // `ignoringFailuresSince`: a pass some seconds after a network change at that time; a failure since then means
+    // the network wasn't working yet, so it doesn't hold this pass back.
+    func loadOffline(ignoringBackoff: Bool = false, ignoringFailuresSince: TimeInterval? = nil) {
+        let since = ignoringBackoff ? -TimeInterval.infinity : ignoringFailuresSince
+        guard let epoch = DitoRetry.startOrQueuePass(self, ignoringFailuresSince: since) else { return }
         Task {
-            await runLoadOffline()
+            var next: DitoRetry? = self
+            while let retry = next {
+                await retry.runLoadOffline()
+                next = DitoRetry.finishPass(epoch: epoch)
+            }
         }
     }
 
-    internal func runLoadOffline() async {
-        await checkNotificationReceive()
-        let identifySuccess = await checkIdentify()
-        if identifySuccess {
-            await withTaskGroup(of: Void.self) { group in
-                group.addTask { await self.checkTrack() }
-                group.addTask { await self.checkNotification() }
-                group.addTask { await self.checkNotificationRegister() }
-                group.addTask { await self.checkNotificationUnregister() }
+    // After a failed send, passes wait out the backoff (each failed pass spends a retry of every row);
+    // a skipped pass is run once when the backoff ends.
+    // A call mid-pass is queued even in the backoff: the end of the pass decides whether it waits.
+    private static func startOrQueuePass(_ retry: DitoRetry, ignoringFailuresSince since: TimeInterval?) -> Int? {
+        passLock.lock()
+        defer { passLock.unlock() }
+        if passRunning {
+            nextPassRetry = retry
+            if let since {
+                nextPassIgnoresFailuresSince = min(nextPassIgnoresFailuresSince ?? since, since)
+            }
+            return nil
+        }
+        if backoffHolds(ignoringFailuresSince: since) {
+            DitoLogger.warning("⚠️ [RETRY] Passada adiada: houve falha de envio há menos de \(Int(failureBackoff))s")
+            schedulePassAfterBackoff(retry)
+            return nil
+        }
+        passRunning = true
+        passFailures = 0
+        return passEpoch
+    }
+
+    private static func finishPass(epoch: Int) -> DitoRetry? {
+        passLock.lock()
+        defer { passLock.unlock() }
+        guard epoch == passEpoch else { return nil }
+        if passFailures == 0 {
+            lastFailureAt = nil
+            clearScheduledPass()
+        }
+        var next = nextPassRetry
+        if let queued = next, backoffHolds(ignoringFailuresSince: nextPassIgnoresFailuresSince) {
+            schedulePassAfterBackoff(queued)
+            next = nil
+        }
+        nextPassRetry = nil
+        nextPassIgnoresFailuresSince = nil
+        passRunning = next != nil
+        passFailures = 0
+        return next
+    }
+
+    /// Call with `passLock` held.
+    private static func schedulePassAfterBackoff(_ retry: DitoRetry) {
+        guard scheduledPass == nil, let failedAt = lastFailureAt else { return }
+        scheduledPassGeneration += 1
+        let generation = scheduledPassGeneration
+        let work = DispatchWorkItem {
+            DitoRetry.passLock.lock()
+            let isCurrent = DitoRetry.scheduledPassGeneration == generation
+            if isCurrent {
+                DitoRetry.scheduledPass = nil
+            }
+            DitoRetry.passLock.unlock()
+            // Offline it would only spend a retry per row; the reconnection runs a pass instead.
+            if isCurrent, DitoRetry.isOnline() {
+                retry.loadOffline()
             }
         }
+        scheduledPass = work
+        schedulePass(failureBackoff - (now() - failedAt), work)
+    }
+
+    /// Call with `passLock` held.
+    private static func clearScheduledPass() {
+        scheduledPass?.cancel()
+        scheduledPass = nil
+        scheduledPassGeneration += 1
+    }
+
+    static func cancelScheduledPass() {
+        passLock.lock()
+        defer { passLock.unlock() }
+        clearScheduledPass()
+    }
+
+    /// A live send went through: the backend is up, so the queue need not wait out the backoff.
+    static func endFailureBackoff() {
+        passLock.lock()
+        defer { passLock.unlock() }
+        lastFailureAt = nil
+        clearScheduledPass()
+    }
+
+    /// Call with `passLock` held.
+    private static func inFailureBackoff() -> Bool {
+        guard let failedAt = lastFailureAt else { return false }
+        return now() - failedAt < failureBackoff
+    }
+
+    /// Call with `passLock` held.
+    private static func backoffHolds(ignoringFailuresSince since: TimeInterval?) -> Bool {
+        guard inFailureBackoff(), let failedAt = lastFailureAt else { return false }
+        return since.map { failedAt < $0 } ?? true
+    }
+
+    private static func recordFailure() {
+        passLock.lock()
+        defer { passLock.unlock() }
+        lastFailureAt = now()
+        passFailures += 1
+    }
+
+    #if DEBUG
+    static func resetForTests() {
+        passLock.lock()
+        defer { passLock.unlock() }
+        passEpoch += 1
+        passRunning = false
+        nextPassRetry = nil
+        nextPassIgnoresFailuresSince = nil
+        lastFailureAt = nil
+        passFailures = 0
+        clearScheduledPass()
+        now = monotonicNow
+        schedulePass = defaultSchedulePass
+        isOnline = { Dito.isOnline }
+    }
+
+    static var isPassRunningForTests: Bool {
+        passLock.lock()
+        defer { passLock.unlock() }
+        return passRunning
+    }
+    #endif
+
+    internal func runLoadOffline() async {
+        guard !DeviceIdProvider.get().isEmpty else {
+            DitoLogger.error("❌ [RETRY] device_id indisponível (falha ao ler o Keychain): fila offline mantida, nada enviado")
+            return
+        }
+        await checkNotificationReceive()
+        // Before the anonymous rows: those waiting for a pending identify go in this same pass.
+        let identifySuccess = await checkIdentify()
+        // Sequential so these requests don't each carry the anonymous Identify (a concurrent immediate send still may).
+        await checkTrack(anonymous: true)
+        await checkNotificationRegister(anonymous: true)
+        await checkNotificationUnregister(anonymous: true)
+        await withTaskGroup(of: Void.self) { group in
+            // Clicks carry their own user, so a failing identify doesn't hold them.
+            group.addTask { await self.checkNotification() }
+            if identifySuccess {
+                group.addTask { await self.checkTrack(anonymous: false) }
+                group.addTask { await self.checkNotificationRegister(anonymous: false) }
+                group.addTask { await self.checkNotificationUnregister(anonymous: false) }
+            }
+        }
+    }
+
+    private func send(_ activities: [Mobileingest_V1_Activity], owner: Owner) async throws {
+        switch owner {
+        case .anonymous:
+            try await client.sendAnonymous(activities, mapper: mapper)
+        case .user(let userId):
+            try await client.activity(mapper.buildRequest(userId: userId, activities: activities))
+        }
+    }
+
+    /// nil means wait: no user yet, or for an anonymous row an identify pending or in progress.
+    private func owner(anonymous: Bool, reference: String?) -> Owner? {
+        if anonymous {
+            guard identifyOffline.identityState != .pending else { return nil }
+            return .anonymous
+        }
+        guard let reference, !reference.isEmpty else { return nil }
+        return .user(reference)
     }
 
     private func checkIdentify() async -> Bool {
@@ -57,11 +257,11 @@ class DitoRetry {
         #endif
 
         let activity = mapper.mapFromDitoUser(userData: signupRequest.userData, userId: id)
-        let request = mapper.buildRequest(userId: id, activities: [activity])
         do {
-            try await client.activity(request)
+            try await client.activity(mapper.buildRequest(userId: id, activities: [activity]))
             identifyOffline.update(id: id, params: signupRequest, reference: id, send: true)
             DitoLogger.information("✅ [RETRY] Identify enviado")
+            DitoNotification(client: client).registerLastToken()
             return true
         } catch {
             DitoLogger.error(error.localizedDescription)
@@ -69,20 +269,44 @@ class DitoRetry {
         }
     }
 
-    private func checkTrack() async {
-        let tracks = trackOffline.offlinePersistedTracks
-
+    private func checkTrack(anonymous: Bool) async {
+        let tracks = trackOffline.persistedTracks(anonymous: anonymous)
         #if DEBUG
         if !tracks.isEmpty {
             DitoLogger.debug("🔄 [RETRY] Verificando \(tracks.count) evento(s) offline para reenvio")
         }
         #endif
 
-        guard let userId = trackOffline.reference, !userId.isEmpty else {
-            DitoLogger.warning("Track - Antes de enviar um evento é preciso identificar o usuário.")
+        guard !tracks.isEmpty else { return }
+        if anonymous {
+            guard let owner = self.owner(anonymous: true, reference: nil) else {
+                DitoLogger.warning("Track - Identify pendente; eventos anônimos aguardam a conclusão.")
+                return
+            }
+            await sendTracks(tracks, owner: owner)
             return
         }
 
+        // Each row goes with the user that owned it; rows without a recorded owner go with the current one.
+        let currentReference = trackOffline.reference
+        var tracksByUser: [String: [OfflinePersistedTrack]] = [:]
+        var waiting = false
+        for track in tracks {
+            guard let userId = track.userId ?? currentReference, !userId.isEmpty else {
+                waiting = true
+                continue
+            }
+            tracksByUser[userId, default: []].append(track)
+        }
+        if waiting {
+            DitoLogger.warning("Track - Antes de enviar um evento é preciso identificar o usuário.")
+        }
+        for (userId, userTracks) in tracksByUser {
+            await sendTracks(userTracks, owner: .user(userId))
+        }
+    }
+
+    private func sendTracks(_ tracks: [OfflinePersistedTrack], owner: Owner) async {
         var trackBatch: [(id: NSManagedObjectID, request: DitoEventRequest, retry: Int16)] = []
         trackBatch.reserveCapacity(tracks.count)
 
@@ -113,9 +337,8 @@ class DitoRetry {
         guard !trackBatch.isEmpty else { return }
 
         let activities = trackBatch.map { mapper.mapFromEventRequest($0.request) }
-        let request = mapper.buildRequest(userId: userId, activities: activities)
         do {
-            try await client.activity(request)
+            try await send(activities, owner: owner)
             for item in trackBatch {
                 trackOffline.delete(id: item.id)
             }
@@ -128,6 +351,7 @@ class DitoRetry {
             for item in trackBatch {
                 trackOffline.update(id: item.id, event: item.request, retry: item.retry + 1)
             }
+            DitoRetry.recordFailure()
             DitoLogger.error(error.localizedDescription)
         }
     }
@@ -150,6 +374,12 @@ class DitoRetry {
                   let pending = jsonData.convertToObject(type: DitoNotificationReceivePending.self)
             else { continue }
 
+            guard !pending.notification.isEmpty else {
+                notificationReadOffline.deleteReceive(id: rowId)
+                DitoLogger.warning("⚠️ [RETRY] receive-ios-notification sem notification_id descartado sem envio")
+                continue
+            }
+
             if rowRetry >= DitoRetry.maxRetries {
                 notificationReadOffline.deleteReceive(id: rowId)
                 DitoLogger.warning(
@@ -158,19 +388,14 @@ class DitoRetry {
                 continue
             }
 
-            let received = DitoNotificationReceived(with: [
-                "notification": pending.notification,
-                "log_id": pending.logId,
-                "notification_name": pending.notificationName,
-                "user_id": pending.userId,
-            ])
             let identifyActivity = mapper.mapFromDitoUser(userData: DitoUser(), userId: pending.userId)
-            let trackActivity = mapper.mapFromDitoEvent(
-                Dito.createNotificationTrackEvent(received, token: pending.token)
-            )
-            let request = mapper.buildRequest(
-                userId: pending.userId,
-                activities: [identifyActivity, trackActivity]
+            let receiptActivity = mapper.mapPushReceipt(
+                notificationId: pending.notification,
+                logId: pending.logId,
+                notificationName: pending.notificationName,
+                identifier: pending.userId,
+                token: pending.token,
+                receivedAt: pending.receivedAt
             )
 
             do {
@@ -180,7 +405,10 @@ class DitoRetry {
                 #else
                 let ingestClient: MobileIngestClientProtocol = client
                 #endif
-                try await ingestClient.activity(request)
+                try await ingestClient.activity(mapper.buildRequest(
+                    userId: pending.userId,
+                    activities: [identifyActivity, receiptActivity]
+                ))
                 notificationReadOffline.deleteReceive(id: rowId)
                 DitoNotificationReceiveTracker.markDelivered(
                     notification: pending.notification,
@@ -189,6 +417,7 @@ class DitoRetry {
                 DitoLogger.information("✅ [RETRY] receive-ios-notification enviado")
             } catch {
                 notificationReadOffline.updateReceive(id: rowId, retry: rowRetry + 1)
+                DitoRetry.recordFailure()
                 DitoLogger.error(error.localizedDescription)
             }
         }
@@ -203,17 +432,20 @@ class DitoRetry {
         }
         #endif
 
-        guard let userId = notificationReadOffline.reference, !userId.isEmpty else {
-            DitoLogger.warning("Notification Read - Antes de informar uma notificação lida é preciso identificar o usuário.")
-            return
-        }
-
+        let currentReference = notificationReadOffline.reference
         for notification in notifications {
             let notifID = notification.id
             let notifRetry = notification.retry
             guard let jsonData = notification.json,
                   let notificationRequest = jsonData.convertToObject(type: DitoNotificationOpenRequest.self)
             else { continue }
+
+            // The click belongs to the push's user; rows saved without it fall back to the current user.
+            let identifier = notificationRequest.data.identifier
+            guard let userId = identifier.isEmpty ? currentReference : identifier, !userId.isEmpty else {
+                DitoLogger.warning("Notification Read - Antes de informar uma notificação lida é preciso identificar o usuário.")
+                continue
+            }
 
             if notifRetry >= DitoRetry.maxRetries {
                 notificationReadOffline.deleteRead(id: notifID)
@@ -226,30 +458,54 @@ class DitoRetry {
             #endif
 
             let activity = mapper.mapFromNotificationOpen(notificationRequest)
-            let request = mapper.buildRequest(userId: userId, activities: [activity])
             do {
-                try await client.activity(request)
+                try await client.activity(mapper.buildRequest(userId: userId, activities: [activity]))
                 notificationReadOffline.deleteRead(id: notifID)
                 DitoLogger.information("✅ [RETRY] Notification Read enviada")
             } catch {
                 notificationReadOffline.updateRead(id: notifID, retry: notifRetry + 1)
+                DitoRetry.recordFailure()
                 DitoLogger.error(error.localizedDescription)
             }
         }
     }
 
-    private func checkNotificationRegister() async {
-        guard let userId = notificationReadOffline.reference, !userId.isEmpty else {
-            DitoLogger.warning("Register Token - Antes de registrar o token é preciso identificar o usuário.")
-            return
-        }
+    private func checkNotificationRegister(anonymous: Bool) async {
         guard let notificationRegister = notificationReadOffline.getNotificationRegister,
-              let registerJson = notificationRegister.json,
+              (notificationRegister.anonymous == true) == anonymous
+        else { return }
+        guard let registerJson = notificationRegister.json,
               let registerRequest = registerJson.convertToObject(type: DitoTokenRequest.self)
         else { return }
 
+        let lastToken = UserDefaults.lastPushToken
+        // nil: a register queued by an SDK version that didn't record the last token; it is still sent.
+        if let lastToken, registerRequest.token != lastToken {
+            notificationReadOffline.deleteRegister(ifMatching: notificationRegister)
+            DitoLogger.warning("⚠️ [RETRY] Register de token que não é mais o atual descartado sem envio")
+            return
+        }
+        // The identify confirmation re-sends the last token with the user (`registerLastToken`).
+        if anonymous, registerRequest.token == lastToken {
+            switch identifyOffline.identityState {
+            case .identified:
+                notificationReadOffline.deleteRegister(ifMatching: notificationRegister)
+                return
+            case .pending:
+                return
+            case .anonymous:
+                break
+            }
+        }
+        guard let owner = self.owner(anonymous: anonymous, reference: notificationReadOffline.reference) else {
+            DitoLogger.warning(anonymous
+                ? "Register Token - Identify pendente; token anônimo aguarda a conclusão."
+                : "Register Token - Antes de registrar o token é preciso identificar o usuário.")
+            return
+        }
+
         if notificationRegister.retry >= DitoRetry.maxRetries {
-            notificationReadOffline.deleteRegister()
+            notificationReadOffline.deleteRegister(ifMatching: notificationRegister)
             DitoLogger.warning("⚠️ [RETRY] Register token descartado após \(DitoRetry.maxRetries) tentativas")
             return
         }
@@ -259,29 +515,37 @@ class DitoRetry {
         #endif
 
         let activity = mapper.mapFromTokenRequest(registerRequest, isRegister: true)
-        let request = mapper.buildRequest(userId: userId, activities: [activity])
         do {
-            try await client.activity(request)
-            notificationReadOffline.deleteRegister()
+            try await send([activity], owner: owner)
+            notificationReadOffline.deleteRegister(ifMatching: notificationRegister)
+            if case .user(let userId) = owner, identifyOffline.identityState == .identified(userId),
+               UserDefaults.lastPushToken == registerRequest.token {
+                UserDefaults.lastUserTokenRegister = ["user_id": userId, "token": registerRequest.token]
+            }
             DitoLogger.information("✅ [RETRY] Token registrado")
         } catch {
-            notificationReadOffline.updateRegister(id: nil, retry: notificationRegister.retry + 1)
+            notificationReadOffline.updateRegister(ifMatching: notificationRegister, retry: notificationRegister.retry + 1)
+            DitoRetry.recordFailure()
             DitoLogger.error(error.localizedDescription)
         }
     }
 
-    private func checkNotificationUnregister() async {
-        guard let userId = notificationReadOffline.reference, !userId.isEmpty else {
-            DitoLogger.warning("Unregister Token - Antes de remover o token é preciso identificar o usuário.")
+    private func checkNotificationUnregister(anonymous: Bool) async {
+        guard let notificationUnregister = notificationReadOffline.getNotificationUnregister,
+              notificationUnregister.anonymous == anonymous
+        else { return }
+        guard let owner = self.owner(anonymous: anonymous, reference: notificationReadOffline.reference) else {
+            DitoLogger.warning(anonymous
+                ? "Unregister Token - Identify pendente; remoção anônima aguarda a conclusão."
+                : "Unregister Token - Antes de remover o token é preciso identificar o usuário.")
             return
         }
-        guard let notificationUnregister = notificationReadOffline.getNotificationUnregister,
-              let unregisterJson = notificationUnregister.json,
+        guard let unregisterJson = notificationUnregister.json,
               let unregisterRequest = unregisterJson.convertToObject(type: DitoTokenRequest.self)
         else { return }
 
         if notificationUnregister.retry >= DitoRetry.maxRetries {
-            notificationReadOffline.deleteUnregister()
+            notificationReadOffline.deleteUnregister(id: notificationUnregister.id)
             DitoLogger.warning("⚠️ [RETRY] Unregister token descartado após \(DitoRetry.maxRetries) tentativas")
             return
         }
@@ -291,13 +555,13 @@ class DitoRetry {
         #endif
 
         let activity = mapper.mapFromTokenRequest(unregisterRequest, isRegister: false)
-        let request = mapper.buildRequest(userId: userId, activities: [activity])
         do {
-            try await client.activity(request)
-            notificationReadOffline.deleteUnregister()
+            try await send([activity], owner: owner)
+            notificationReadOffline.deleteUnregister(id: notificationUnregister.id)
             DitoLogger.information("✅ [RETRY] Token removido")
         } catch {
             notificationReadOffline.updateUnregister(id: notificationUnregister.id, retry: notificationUnregister.retry + 1)
+            DitoRetry.recordFailure()
             DitoLogger.error(error.localizedDescription)
         }
     }

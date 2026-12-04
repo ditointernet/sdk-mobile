@@ -1,5 +1,42 @@
 ### Funcionalidades
 
+- feat(android): clique e recebimento de push com dispatch_id, channel e name (NOT-5653) (f427ce1)
+- feat(android): reenvia a fila offline quando a rede volta (NOT-5599) (444eaff)
+- feat(android): enviar token e TRACK sem login como aparelho anonimo (NOT-5548) (d5fec16)
+
+### Correções
+
+- fix(android): fila esvazia apos envio ao vivo de track, recebimento e clique (NOT-5599) (001af68)
+- fix(android): evento da fila so guarda o dono com identify ja confirmado (NOT-5653) (e80f2e8)
+- fix(android): reenvio do identify espera o identify em andamento gravar (NOT-5548) (a96118b)
+- fix(android): hora do track no Event, clique na fila sem identify e hora real do clique (NOT-5653) (61f7049)
+- fix(android): identify antigo nao sobrescreve o novo no disco nem no envio (NOT-5548) (3965bd9)
+- fix(android): createdAt no envio ao vivo e identify que falha no reenvio segura o dono (NOT-5653) (34dbcdd)
+- fix(android): recebimento da fila com identify do dono e hora do clique na fila (NOT-5653) (0de73b5)
+- fix(android): fila reenviada em rede sem validacao e hora da fila com milissegundos (NOT-5599) (eeedf74)
+- fix(android): fila sem device_id com limite e reenviada quando o ANDROID_ID aparece (NOT-5548) (28bffe2)
+- fix(android): identify que da certo encerra a espera da fila offline (NOT-5599) (687cad4)
+- fix(android): fila guarda o dono e push reenviado com o usuario do push (NOT-5653) (71b0f2c)
+- fix(android): fila offline resiste ao backend fora e reenvia com a hora do evento (NOT-5599) (ea47683)
+- fix(android): device_id obrigatorio em todo envio e logout sem reconfirmar token (NOT-5548) (d83d41b)
+- fix(android): limpar o par confirmado no logout, como no iOS (NOT-5548) (15c201c)
+- fix(android): ajustes do review do envio anonimo (NOT-5548) (472793a)
+- fix(android): ignorar identify em branco salvo no disco (NOT-5548) (746233c)
+
+### Outros
+
+- Merge branch 'feat/NOT-5599-android-reenvio-rede' of github.com:ditointernet/sdk-mobile into feat/NOT-5653-android-push-clique-recebimento (a5bfa2d)
+- Merge branch 'feat/NOT-5548-android-anonimo' of github.com:ditointernet/sdk-mobile into feat/NOT-5599-android-reenvio-rede (a51c9c8)
+- Merge branch 'feat/NOT-5599-android-reenvio-rede' of github.com:ditointernet/sdk-mobile into feat/NOT-5653-android-push-clique-recebimento (ae57db8)
+- Merge branch 'feat/NOT-5548-android-anonimo' of github.com:ditointernet/sdk-mobile into feat/NOT-5599-android-reenvio-rede (7c9cd22)
+- Merge remote-tracking branch 'origin/feat/NOT-5599-android-reenvio-rede' into feat/NOT-5653-android-push-clique-recebimento (73af557)
+- Merge remote-tracking branch 'origin/feat/NOT-5548-android-anonimo' into feat/NOT-5599-android-reenvio-rede (94e9612)
+- Merge remote-tracking branch 'origin/feat/NOT-5599-android-reenvio-rede' into feat/NOT-5653-android-push-clique-recebimento (7ed6fbc)
+- Merge remote-tracking branch 'origin/feat/NOT-5599-android-reenvio-rede' (523efaa)
+- Merge remote-tracking branch 'origin/feat/NOT-5548-android-anonimo' into feat/NOT-5599-android-reenvio-rede (d4de21b)
+
+### Funcionalidades
+
 - feat: rich mobile push, consolidado e validado em dispositivo (E3–E7) (#29) (b23d2ee)
 
 ### Funcionalidades
