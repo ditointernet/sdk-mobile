@@ -14,6 +14,8 @@
 # Variáveis opcionais:
 #   CI_APP_DIR   onde criar o app (padrão: diretório temporário). Precisa não existir.
 #   DITO_CI_SPM  "true" quando o job ligou o SPM (padrão: false, ou seja, CocoaPods).
+#   DITO_CI_BUILT_IN_KOTLIN  "true" ou "false": grava android.builtInKotlin no
+#                gradle.properties do app (AGP 9). Vazio (padrão), vale o do template.
 #
 # O SPM do iOS não é ligado aqui: ele vem de `flutter config --enable-swift-package-manager`,
 # que o job roda antes deste script. DITO_CI_SPM só diz ao script qual dos dois esperar.
@@ -33,6 +35,12 @@ repo_root="$(cd "$(dirname "$0")/.." && pwd)"
 plugin_dir="$repo_root/flutter"
 app_dir="${CI_APP_DIR:-$(mktemp -d)/dito_ci_app}"
 use_spm="${DITO_CI_SPM:-false}"
+built_in_kotlin="${DITO_CI_BUILT_IN_KOTLIN:-}"
+
+case "$built_in_kotlin" in
+  ''|true|false) ;;
+  *) echo "DITO_CI_BUILT_IN_KOTLIN deve ser true, false ou vazio (veio: $built_in_kotlin)" >&2; exit 2 ;;
+esac
 
 fail() {
   echo "❌ $1" >&2
@@ -66,6 +74,23 @@ if [ "$platform" = android ]; then
   rm -f "$gradle_file.bak"
   grep -q "minSdk = $android_min_sdk" "$gradle_file" \
     || fail "não consegui fixar minSdk = $android_min_sdk em $gradle_file: o template do Flutter mudou."
+
+  # No AGP 9, `android.builtInKotlin` decide se o Kotlin vem do próprio AGP (true) ou do
+  # plugin kotlin-android (false). O template do Flutter 3.50 já grava `false`; para testar
+  # o `true`, a linha é trocada, ou acrescentada quando o template não a tem.
+  if [ -n "$built_in_kotlin" ]; then
+    props=android/gradle.properties
+    [ -f "$props" ] || fail "$props não existe: o template do Flutter mudou."
+    if grep -q "^android\.builtInKotlin=" "$props"; then
+      sed -i.bak -E "s/^android\.builtInKotlin=.*/android.builtInKotlin=$built_in_kotlin/" "$props"
+      rm -f "$props.bak"
+    else
+      echo "android.builtInKotlin=$built_in_kotlin" >> "$props"
+    fi
+    [ "$(grep -c "^android\.builtInKotlin=$built_in_kotlin\$" "$props")" = 1 ] \
+      || fail "não consegui fixar android.builtInKotlin=$built_in_kotlin em $props."
+    echo "▶ android.builtInKotlin=$built_in_kotlin"
+  fi
 
   echo "▶ flutter build apk"
   flutter build apk
