@@ -69,6 +69,7 @@ object NotificationDisplayHelper {
         customDataJson: String? = null,
         logId: String?,
         notificationName: String?,
+        silent: Boolean = false,
     ) {
         Log.d(TAG, "showNotification called - Title: $title, Message: $message")
 
@@ -127,6 +128,7 @@ object NotificationDisplayHelper {
             .setStyle(NotificationCompat.BigTextStyle().bigText(message))
             .setPriority(NotificationCompat.PRIORITY_HIGH)
             .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+            .setSilent(silent)
 
         options.largeIconResId?.let { resId ->
             val largeBitmap = BitmapFactory.decodeResource(context.resources, resId)
