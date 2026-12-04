@@ -644,7 +644,7 @@ class MyFirebaseMessagingService : FirebaseMessagingService() {
 
 #### Com `@react-native-firebase/messaging`
 
-Se o app usa `@react-native-firebase/messaging`, a biblioteca já declara o próprio serviço. Nesse caso, estenda `ReactNativeFirebaseMessagingService` em vez de `FirebaseMessagingService` e registre a sua classe no manifesto removendo a da biblioteca (`tools:node="remove"`). O `onMessageReceived` do serviço da biblioteca não faz nada (as mensagens chegam ao JavaScript por um receiver próprio dela); estender serve para manter o `onNewToken`, que avisa o JavaScript quando o token muda. Como esse receiver também entrega ao JavaScript os pushes da Dito, o `onMessage` do app deve ignorar os que têm `data.channel === "DITO"`:
+Se o app usa `@react-native-firebase/messaging`, a biblioteca já declara o próprio serviço. Nesse caso, estenda `ReactNativeFirebaseMessagingService` em vez de `FirebaseMessagingService` e registre a sua classe no manifesto removendo a da biblioteca (`tools:node="remove"`). O `onMessageReceived` do serviço da biblioteca não faz nada (as mensagens chegam ao JavaScript por um receiver próprio dela); estender serve para manter o `onNewToken`, que avisa o JavaScript quando o token muda. Como esse receiver também entrega ao JavaScript os pushes da Dito, o `onMessage` e o `setBackgroundMessageHandler` do app devem ignorar os que têm `data.channel === "DITO"` (exemplo depois do manifesto); senão, um app que exibe notificação ali mostra o push da Dito duas vezes. O serviço fica assim:
 
 ```kotlin
 import br.com.dito.ditosdk.notification.DitoNotificationHandler
@@ -680,6 +680,25 @@ class MyFirebaseMessagingService : ReactNativeFirebaseMessagingService() {
         <action android:name="com.google.firebase.MESSAGING_EVENT" />
     </intent-filter>
 </service>
+```
+
+No JavaScript, os dois handlers da biblioteca ignoram o push da Dito, que o `DitoNotificationHandler` já exibiu:
+
+```typescript
+import messaging, { FirebaseMessagingTypes } from '@react-native-firebase/messaging';
+
+const isDitoPush = (message: FirebaseMessagingTypes.RemoteMessage) =>
+  message.data?.channel === 'DITO';
+
+messaging().setBackgroundMessageHandler(async (message) => {
+  if (isDitoPush(message)) return;
+  // tratamento do app
+});
+
+messaging().onMessage(async (message) => {
+  if (isDitoPush(message)) return;
+  // tratamento do app
+});
 ```
 
 #### Alternativa: `DitoSdkModule.handleNotification`
