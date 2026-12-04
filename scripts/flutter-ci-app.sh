@@ -117,6 +117,30 @@ else
 
   echo "▶ flutter build ios --simulator"
   flutter build ios --simulator --no-codesign
+
+  if [ "$use_spm" = true ]; then
+    # Com SPM, o plugin tem de entrar pelo Package.swift. Se o Flutter cair no podspec (um
+    # Package.swift inválido, por exemplo), o build passa do mesmo jeito, mas o app volta a
+    # ter o Firebase do CocoaPods e o DitoSDK parado na 3.7.0 — por isso conferir aqui.
+    if [ -f ios/Podfile.lock ] && grep -qE "^  - (Firebase|DitoSDK|dito_sdk)" ios/Podfile.lock; then
+      fail "com SPM ligado, o Podfile.lock tem pods do Firebase ou do DitoSDK: o plugin entrou pelo CocoaPods."
+    fi
+
+    # O Xcode grava um Package.resolved no workspace e outro no projeto; o do workspace é o
+    # que o `flutter build` usa (é o que o app versiona).
+    resolved=ios/Runner.xcworkspace/xcshareddata/swiftpm/Package.resolved
+    [ -f "$resolved" ] || fail "com SPM ligado, não achei $resolved."
+    sdk_version="$(python3 -c '
+import json, sys
+pins = json.load(open(sys.argv[1])).get("pins", [])
+print(next((p["state"].get("version", "") for p in pins if p["identity"] == "sdk-mobile"), ""))
+' "$resolved")"
+    [ -n "$sdk_version" ] || fail "o $resolved não tem o sdk-mobile: o plugin não entrou pelo SPM."
+    # O piso 3.8.0 é o primeiro DitoSDK com token e eventos sem login, e só existe no SwiftPM.
+    [ "$(printf '%s\n' 3.8.0 "$sdk_version" | sort -V | head -n 1)" = 3.8.0 ] \
+      || fail "o sdk-mobile resolveu na $sdk_version, abaixo da 3.8.0."
+    echo "✅ SPM: sem Firebase/DitoSDK no CocoaPods, sdk-mobile $sdk_version"
+  fi
 fi
 
 echo "✅ $platform compilou"
