@@ -33,13 +33,11 @@ class NotificationOpenedActivity : AppCompatActivity() {
 
         if (!Dito.isInitialized()) {
             Log.d(TAG, "Dito not initialized, initializing...")
-            // `init` **lança** quando o app não declara `br.com.dito.API_KEY` no manifest, e
-            // é exatamente o caso de quem inicializa por código — Flutter e React Native
-            // passam as credenciais em `Dito.init(context, apiKey, secret)`. Sem este catch,
-            // todo toque em notificação depois da morte do processo derrubava o app aqui.
-            // Abrir o app é mais importante que registrar o clique.
+            // O init pode lançar (leitura do manifest e das preferências; o banco da fila só abre depois,
+            // no primeiro uso). Sem este catch, o toque em notificação depois da morte do processo
+            // derrubava o app aqui. Abrir o app é mais importante que registrar o clique.
             try {
-                Dito.init(applicationContext, null)
+                Dito.initInBackground(applicationContext)
             } catch (e: Exception) {
                 Log.w(TAG, "Could not initialize Dito on click: ${e.message}")
             }
@@ -58,6 +56,8 @@ class NotificationOpenedActivity : AppCompatActivity() {
             if (click.isActionClick) {
                 Log.d(TAG, "✅ Broadcasting notification action click: ${click.actionId}")
                 broadcastActionClick(click)
+            } else if (!Dito.isInitialized()) {
+                Log.w(TAG, "❌ Cannot call notificationClick: Dito sem credencial")
             } else {
                 Log.d(TAG, "✅ Calling Dito.notificationClick()")
                 Dito.notificationClick(
@@ -113,6 +113,8 @@ class NotificationOpenedActivity : AppCompatActivity() {
             putExtra(DitoNotificationActionReceiver.EXTRA_USER_ID, click.userId)
             putExtra(DitoNotificationActionReceiver.EXTRA_LINK, click.deepLink)
             putExtra(DitoNotificationActionReceiver.EXTRA_CUSTOM_DATA, click.customDataJson)
+            putExtra(DitoNotificationActionReceiver.EXTRA_LOG_ID, click.logId)
+            putExtra(DitoNotificationActionReceiver.EXTRA_NOTIFICATION_NAME, click.notificationName)
         }
         sendBroadcast(broadcast)
     }

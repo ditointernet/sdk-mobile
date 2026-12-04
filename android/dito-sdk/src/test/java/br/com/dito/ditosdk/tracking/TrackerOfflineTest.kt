@@ -64,6 +64,17 @@ class TrackerOfflineTest {
     }
 
     @Test
+    fun `identify should replace any previous identify`() = runBlocking {
+        trackerOffline.identify(Identify("A"), true)
+        trackerOffline.identify(Identify("B"), true)
+        trackerOffline.identify(Identify("A"), true)
+        delay(500)
+
+        assertThat(trackerOffline.database.identifyDao().getAll().map { it._id }).containsExactly("A")
+        assertThat(trackerOffline.getIdentify()?.id).isEqualTo("A")
+    }
+
+    @Test
     fun `updateIdentify should update send status`() = runBlocking {
         val identify = Identify("123")
         trackerOffline.identify(identify, false)
@@ -94,12 +105,23 @@ class TrackerOfflineTest {
         val event = Event("purchase")
         val aid = UUID.randomUUID().toString()
 
-        trackerOffline.event(event, aid)
+        trackerOffline.event(event, aid, TS)
         delay(500)
 
         val events = trackerOffline.getAllEvents()
         assertThat(events).isNotNull()
         assertThat(events?.size).isEqualTo(1)
+    }
+
+    @Test
+    fun `event should round-trip the anonymous flag`() = runBlocking {
+        trackerOffline.event(Event("anonimo"), UUID.randomUUID().toString(), TS, anonymous = true)
+        trackerOffline.event(Event("com-dono"), UUID.randomUUID().toString(), TS)
+        delay(500)
+
+        val events = trackerOffline.getAllEvents().orEmpty().associateBy { it.action }
+        assertThat(events["anonimo"]?.anonymous).isTrue()
+        assertThat(events["com-dono"]?.anonymous).isFalse()
     }
 
     @Test
@@ -116,8 +138,8 @@ class TrackerOfflineTest {
         val a1 = UUID.randomUUID().toString()
         val a2 = UUID.randomUUID().toString()
 
-        trackerOffline.event(event1, a1)
-        trackerOffline.event(event2, a2)
+        trackerOffline.event(event1, a1, TS)
+        trackerOffline.event(event2, a2, TS)
         delay(500)
 
         val events = trackerOffline.getAllEvents()
@@ -129,7 +151,7 @@ class TrackerOfflineTest {
     fun `delete should remove event from database`() = runBlocking {
         val event = Event("purchase")
         val aid = UUID.randomUUID().toString()
-        trackerOffline.event(event, aid)
+        trackerOffline.event(event, aid, TS)
         delay(500)
 
         val events = trackerOffline.getAllEvents()
@@ -146,7 +168,7 @@ class TrackerOfflineTest {
     fun `update should increment retry count`() = runBlocking {
         val event = Event("purchase")
         val aid = UUID.randomUUID().toString()
-        trackerOffline.event(event, aid)
+        trackerOffline.event(event, aid, TS)
         delay(500)
 
         val events = trackerOffline.getAllEvents()
@@ -161,7 +183,7 @@ class TrackerOfflineTest {
 
     @Test
     fun `notificationRead should insert notification into database`() = runBlocking {
-        trackerOffline.notificationRead("act1", "notif123", "ident123")
+        trackerOffline.notificationRead("act1", "notif123", "ident123", TS)
         delay(500)
 
         val notifications = trackerOffline.getAllNotificationRead()
@@ -173,7 +195,7 @@ class TrackerOfflineTest {
     fun `notificationRead should round-trip the click action data`() = runBlocking {
         val actionData = mapOf("action_id" to "botao_1", "action_label" to "Botão 1")
 
-        trackerOffline.notificationRead("act1", "notif123", "ident123", actionData)
+        trackerOffline.notificationRead("act1", "notif123", "ident123", TS, actionData)
         delay(500)
 
         val stored = trackerOffline.getAllNotificationRead()?.first()
@@ -182,11 +204,42 @@ class TrackerOfflineTest {
 
     @Test
     fun `notificationRead without action data should read back as empty`() = runBlocking {
-        trackerOffline.notificationRead("act1", "notif123", "ident123")
+        trackerOffline.notificationRead("act1", "notif123", "ident123", TS)
         delay(500)
 
         val stored = trackerOffline.getAllNotificationRead()?.first()
         assertThat(stored?.data).isEmpty()
+    }
+
+    @Test
+    fun `notificationRead should round-trip log id and notification name`() = runBlocking {
+        trackerOffline.notificationRead("act1", "notif123", "ident123", TS, emptyMap(), "log123", "Campanha")
+
+        val stored = trackerOffline.getAllNotificationRead()?.first()
+        assertThat(stored?.logId).isEqualTo("log123")
+        assertThat(stored?.notificationName).isEqualTo("Campanha")
+    }
+
+    @Test
+    fun `notificationRead should store the given click time`() = runBlocking {
+        trackerOffline.notificationRead("act1", "notif123", "ident123", TS)
+
+        assertThat(trackerOffline.getAllNotificationRead()?.first()?.timestamp).isEqualTo(TS)
+    }
+
+    @Test
+    fun `event should store the given time, not the event createdAt`() = runBlocking {
+        trackerOffline.event(Event("purchase").apply { createdAt = "2020-01-01T00:00:00.000+0000" }, "a1", TS)
+
+        assertThat(trackerOffline.getAllEvents()?.first()?.timestamp).isEqualTo(TS)
+    }
+
+    @Test
+    fun `event should store when it was queued`() = runBlocking {
+        val before = System.currentTimeMillis()
+        trackerOffline.event(Event("purchase"), "a1", "2020-01-01T00:00:00.000+0000")
+
+        assertThat(trackerOffline.getAllEvents()?.first()?.queuedAt).isAtLeast(before)
     }
 
     @Test
@@ -198,7 +251,7 @@ class TrackerOfflineTest {
 
     @Test
     fun `delete should remove notification from database`() = runBlocking {
-        trackerOffline.notificationRead("act1", "notif123", "ident123")
+        trackerOffline.notificationRead("act1", "notif123", "ident123", TS)
         delay(500)
 
         val notifications = trackerOffline.getAllNotificationRead()
@@ -216,5 +269,9 @@ class TrackerOfflineTest {
         val result = trackerOffline.getIdentify()
 
         assertThat(result).isNull()
+    }
+
+    private companion object {
+        const val TS = "2026-11-30T10:00:00.250-0300"
     }
 }

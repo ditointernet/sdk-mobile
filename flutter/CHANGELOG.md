@@ -1,3 +1,27 @@
+### Outros
+
+- chore(release): android 3.10.0 (61ed641)
+- Merge pull request #48 from ditointernet/feat/NOT-5631-android-toque-no-corpo (2693c5e)
+- docs: comentarios das bridges dizem de onde saem log_id, notification_name e user_id (NOT-5634) (3430fea)
+
+### Outros
+
+- ci(ios): plugin React Native parado no DitoSDK 3.7 e ajustes do review (NOT-5549) (c073724)
+- Merge remote-tracking branch 'origin/feat/NOT-5549-ios-anonimo' into ci/NOT-5549-ios-sem-trunk (53fbf6b)
+- ci(ios): release sem pod trunk push e plugin Flutter parado no DitoSDK 3.7 (bf76a51)
+
+### Correções
+
+- fix(react-native): ios depende do DitoSDK publicado com versao fixada (NOT-5550) (22ad611)
+
+### Outros
+
+- Merge remote-tracking branch 'origin/main' into feat/NOT-5550-wrappers-versao-nativa (bfbd1b6)
+
+### Outros
+
+- chore(release): android 3.9.0 (9ef8213)
+
 ### Funcionalidades
 
 - feat: rich mobile push, consolidado e validado em dispositivo (E3–E7) (#29) (b23d2ee)

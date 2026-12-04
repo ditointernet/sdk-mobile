@@ -8,11 +8,16 @@ import br.com.dito.ditosdk.EventOff
 import br.com.dito.ditosdk.Identify
 import br.com.dito.ditosdk.IdentifyOff
 import br.com.dito.ditosdk.NotificationReadOff
+import br.com.dito.ditosdk.StoredCredential
 import br.com.dito.ditosdk.offline.DitoSqlHelper
 import br.com.dito.ditosdk.offline.EventOffline
 import br.com.dito.ditosdk.offline.IdentifyOffline
 import br.com.dito.ditosdk.offline.NotificationOffline
 import br.com.dito.ditosdk.offline.OFFLINE_MIGRATION_3_4
+import br.com.dito.ditosdk.offline.OFFLINE_MIGRATION_4_5
+import br.com.dito.ditosdk.offline.OFFLINE_MIGRATION_5_6
+import br.com.dito.ditosdk.offline.OFFLINE_MIGRATION_6_7
+import br.com.dito.ditosdk.offline.OFFLINE_MIGRATION_7_8
 import com.google.gson.Gson
 import com.google.gson.reflect.TypeToken
 
@@ -33,7 +38,13 @@ internal class TrackerOffline(
             Room.inMemoryDatabaseBuilder(context, DitoSqlHelper::class.java)
         } else {
             Room.databaseBuilder(context, DitoSqlHelper::class.java, "dito-offline")
-                .addMigrations(OFFLINE_MIGRATION_3_4)
+                .addMigrations(
+                    OFFLINE_MIGRATION_3_4,
+                    OFFLINE_MIGRATION_4_5,
+                    OFFLINE_MIGRATION_5_6,
+                    OFFLINE_MIGRATION_6_7,
+                    OFFLINE_MIGRATION_7_8,
+                )
                 .fallbackToDestructiveMigration()
         }
 
@@ -44,21 +55,26 @@ internal class TrackerOffline(
         return builder.build()
     }
 
-    fun identify(identify: Identify, send: Boolean) {
+    fun identify(identify: Identify, send: Boolean, credential: StoredCredential? = null) {
         try {
             val customJson = identify.data?.params?.takeIf { it.isNotEmpty() }?.let { gson.toJson(it) }
-            database.identifyDao().insert(
-                IdentifyOffline(
-                    _id = identify.id,
-                    name = identify.name,
-                    email = identify.email,
-                    gender = identify.gender,
-                    birthday = identify.birthday,
-                    location = identify.location,
-                    customDataJson = customJson,
-                    send = send,
-                ),
+            val row = IdentifyOffline(
+                _id = identify.id,
+                name = identify.name,
+                email = identify.email,
+                gender = identify.gender,
+                birthday = identify.birthday,
+                location = identify.location,
+                customDataJson = customJson,
+                send = send,
+                apiKey = credential?.apiKey,
+                secretFingerprint = credential?.secretFingerprint,
             )
+            // Um identify só no disco: o arranque restaura a primeira linha.
+            database.runInTransaction {
+                database.identifyDao().deleteAll()
+                database.identifyDao().insert(row)
+            }
         } catch (e: Exception) {
             Log.e("TrackerOffline", e.message, e)
         }
@@ -80,7 +96,15 @@ internal class TrackerOffline(
         }
     }
 
-    fun event(event: Event, activityId: String) {
+    /** @param timestamp hora real do evento, que o reenvio preserva. */
+    fun event(
+        event: Event,
+        activityId: String,
+        timestamp: String,
+        anonymous: Boolean = false,
+        userId: String? = null,
+        credential: StoredCredential? = null,
+    ) {
         try {
             val dataJson = event.data?.params?.takeIf { it.isNotEmpty() }?.let { gson.toJson(it) }
             database.eventDao().insert(
@@ -89,8 +113,13 @@ internal class TrackerOffline(
                     action = event.action,
                     revenue = event.revenue?.toFloat(),
                     dataJson = dataJson,
-                    timestamp = event.createdAt ?: "",
+                    timestamp = timestamp,
                     retry = 0,
+                    anonymous = anonymous,
+                    userId = userId,
+                    apiKey = credential?.apiKey,
+                    secretFingerprint = credential?.secretFingerprint,
+                    queuedAt = System.currentTimeMillis(),
                 ),
             )
         } catch (e: Exception) {
@@ -135,6 +164,10 @@ internal class TrackerOffline(
                     it.dataJson,
                     it.timestamp,
                     it.retry,
+                    it.anonymous,
+                    it.userId,
+                    credentialOf(it.apiKey, it.secretFingerprint),
+                    it.queuedAt,
                 )
             }
         } catch (e: Exception) {
@@ -156,6 +189,10 @@ internal class TrackerOffline(
                     it.identifier,
                     it.retry,
                     clickDataFromJson(it.dataJson),
+                    it.logId.orEmpty(),
+                    it.notificationName.orEmpty(),
+                    it.timestamp,
+                    credentialOf(it.apiKey, it.secretFingerprint),
                 )
             }
         } catch (e: Exception) {
@@ -175,6 +212,7 @@ internal class TrackerOffline(
                 location = identify.location,
                 customDataJson = identify.customDataJson,
                 send = identify.send,
+                credential = credentialOf(identify.apiKey, identify.secretFingerprint),
             )
         } catch (e: Exception) {
             return null
@@ -185,7 +223,11 @@ internal class TrackerOffline(
         activityId: String,
         notificationId: String,
         identifier: String,
+        timestamp: String,
         data: Map<String, String> = emptyMap(),
+        logId: String = "",
+        notificationName: String = "",
+        credential: StoredCredential? = null,
     ) {
         try {
             database.notificationDao().insert(
@@ -195,11 +237,21 @@ internal class TrackerOffline(
                     identifier = identifier,
                     retry = 0,
                     dataJson = data.takeIf { it.isNotEmpty() }?.let { gson.toJson(it) },
+                    logId = logId,
+                    notificationName = notificationName,
+                    timestamp = timestamp,
+                    apiKey = credential?.apiKey,
+                    secretFingerprint = credential?.secretFingerprint,
                 ),
             )
         } catch (e: Exception) {
             Log.e("TrackerOffline", e.message, e)
         }
+    }
+
+    private fun credentialOf(apiKey: String?, secretFingerprint: String?): StoredCredential? {
+        if (apiKey.isNullOrEmpty()) return null
+        return StoredCredential(apiKey, secretFingerprint.orEmpty())
     }
 
     private fun clickDataFromJson(json: String?): Map<String, String> {
