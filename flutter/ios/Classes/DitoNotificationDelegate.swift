@@ -256,6 +256,8 @@ extension DitoNotificationDelegate {
     willPresent notification: UNNotification,
     withCompletionHandler completionHandler: @escaping (UNNotificationPresentationOptions) -> Void
   ) {
+    // A trava abaixo não usa lock porque supõe a main thread. O assert só vale em debug.
+    assert(Thread.isMainThread, "willPresent fora da main thread: a trava de reentrada supõe a main")
     let requestId = notification.request.identifier
     // O mesmo push voltou enquanto ainda está sendo tratado: é o ciclo de repasse.
     // Responde aqui, uma única vez, e não repassa de novo.
@@ -282,6 +284,7 @@ extension DitoNotificationDelegate {
     didReceive response: UNNotificationResponse,
     withCompletionHandler completionHandler: @escaping () -> Void
   ) {
+    assert(Thread.isMainThread, "didReceive fora da main thread: a trava de reentrada supõe a main")
     let requestId = response.notification.request.identifier
     // Mesma trava do willPresent: sem ela, o clique é registrado em loop e o app cai.
     guard !respondingRequestIds.contains(requestId) else {
