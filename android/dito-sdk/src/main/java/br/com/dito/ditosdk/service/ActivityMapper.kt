@@ -107,6 +107,19 @@ internal class ActivityMapper(private val context: Context) {
             .build()
     }
 
+    fun mapTokenPing(token: String, activityId: String = UUID.randomUUID().toString()): Api.Activity {
+        val tp = Api.Activity.TokenPingActivity.newBuilder()
+            .setToken(token)
+            .setProvider(Api.PushProvider.PROVIDER_FCM)
+            .build()
+        return Api.Activity.newBuilder()
+            .setId(activityId)
+            .setType(Api.ActivityType.ACTIVITY_REGISTER)
+            .setTokenPing(tp)
+            .setTimestamp(nowTimestamp())
+            .build()
+    }
+
     fun mapTokenUnregister(token: String, activityId: String = UUID.randomUUID().toString()): Api.Activity {
         val tu = Api.Activity.TokenUnregisterActivity.newBuilder()
             .setToken(token)

@@ -54,6 +54,10 @@ internal data class EventOff(
     val retry: Int,
     val anonymous: Boolean = false,
     val userId: String? = null,
+    /** Chave com que a linha entrou na fila; nula nas gravadas antes da migração 7→8, que são da chave ativa. */
+    val credential: StoredCredential? = null,
+    /** Hora, em epoch ms, em que a linha entrou na fila; nula nas gravadas antes da migração 7→8. */
+    val queuedAt: Long? = null,
 )
 
 internal data class IdentifyOff(
@@ -65,6 +69,8 @@ internal data class IdentifyOff(
     val location: String?,
     val customDataJson: String?,
     val send: Boolean,
+    /** Chave com que o identify foi gravado; nulo nos gravados antes da migração 7→8, que são da chave ativa. */
+    val credential: StoredCredential? = null,
 )
 
 internal data class NotificationReadOff(
@@ -78,6 +84,8 @@ internal data class NotificationReadOff(
     val logId: String = "",
     val notificationName: String = "",
     val timestamp: String? = null,
+    /** Chave com que a linha entrou na fila; nula nas gravadas antes da migração 7→8, que são da chave ativa. */
+    val credential: StoredCredential? = null,
 )
 
 data class NotificationResult(
