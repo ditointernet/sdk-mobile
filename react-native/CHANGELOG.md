@@ -1,5 +1,11 @@
 ### Outros
 
+- chore(release): android 3.10.0 (61ed641)
+- Merge pull request #48 from ditointernet/feat/NOT-5631-android-toque-no-corpo (2693c5e)
+- docs: comentarios das bridges dizem de onde saem log_id, notification_name e user_id (NOT-5634) (3430fea)
+
+### Outros
+
 - ci(ios): plugin React Native parado no DitoSDK 3.7 e ajustes do review (NOT-5549) (c073724)
 
 ### Correções
