@@ -64,7 +64,7 @@ pod install
 cd ..
 ```
 
-O SDK iOS vem do pod `DitoSDK` publicado no CocoaPods. Para mais detalhes, consulte o [iOS README](../ios/README.md).
+O SDK iOS vem do pod `DitoSDK` publicado no CocoaPods, hoje na 3.7.0. Para mais detalhes, consulte o [iOS README](../ios/README.md).
 
 #### Android
 
@@ -76,7 +76,7 @@ O plugin depende do artefato `br.com.dito:ditosdk` publicado no Maven Central, c
 
 Para configurar credenciais e push, siga o [Android README](../android/README.md).
 
-A credencial gravada pelo `initialize`, o `userId`, o `logId` e o `notificationName` no clique e o `silent` do `DitoNotificationHandler` precisam da SDK Android a partir da 3.10.0. A versão que a bridge fixa (`DITO_ANDROID_SDK_VERSION` em `android/build.gradle` deste pacote) sobe junto com cada release da SDK Android. Até a 3.10.0 sair, teste com a SDK local (seção abaixo).
+A credencial gravada pelo `initialize`, o `userId`, o `logId` e o `notificationName` no clique e o `silent` do `DitoNotificationHandler` precisam da SDK Android a partir da 3.10.0. A versão que a bridge fixa (`DITO_ANDROID_SDK_VERSION` em `android/build.gradle` deste pacote) sobe junto com cada release da SDK Android. Para testar uma versão da SDK Android ainda não publicada, use a SDK local (seção abaixo).
 
 Quando o push chega ou é tocado com o app fechado, o Android abre um processo novo em que o JavaScript ainda não rodou. Nesse processo a SDK nativa usa a credencial do `AndroidManifest.xml`, se houver. Sem ela, usa a chave móvel gravada no aparelho pelo último `DitoSdk.initialize()`, mas só se esse `initialize` foi no modo chave móvel (sem `apiSecret`). No modo legado (`apiKey` + `apiSecret`), nada que autentique é gravado, e o push com app fechado só é registrado com a credencial no manifesto.
 
