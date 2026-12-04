@@ -141,6 +141,8 @@ try {
 
 **Modo chave móvel**: `initialize({ apiKey })` sem `apiSecret` (ou com `apiSecret: undefined`) não dá erro: a `apiKey` vai como chave móvel (`X-Api-Key`) junto com o bundle id do app, no Android e no iOS. No iOS, o initialize só com a chave móvel passa a funcionar a partir desta versão. Atenção: se o seu app monta o `apiSecret` a partir de uma variável de ambiente e ela faltar no build, o initialize entra nesse modo sem avisar. Quem usa o modo legado deve conferir que o `apiSecret` existe antes de chamar o initialize.
 
+No iOS, depois de um `initialize` só com a chave, um `initialize` com chave e secret na mesma execução continua enviando com a chave anterior. Para trocar de modo, reinicie o app.
+
 **Notas**:
 - Deve ser chamado apenas uma vez durante o ciclo de vida do app
 - Deve ser chamado antes de qualquer outro método do SDK
