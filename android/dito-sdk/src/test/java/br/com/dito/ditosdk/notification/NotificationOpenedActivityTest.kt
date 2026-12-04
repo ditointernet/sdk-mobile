@@ -62,24 +62,34 @@ class NotificationOpenedActivityTest {
 
     @Test
     fun `nao derruba o app quando o SDK nao consegue inicializar no clique`() {
-        // É o cenário de Flutter e React Native: as credenciais vêm por código, não há
-        // `br.com.dito.API_KEY` no manifest, e `Dito.init` lança. Antes deste catch, todo
-        // toque em notificação depois da morte do processo terminava em crash.
-        every { Dito.init(any<Context>(), null) } throws
-            RuntimeException("É preciso configurar API_KEY no AndroidManifest.")
+        every { Dito.initInBackground(any()) } throws RuntimeException("falha ao ler o manifest")
 
         val controller = Robolectric.buildActivity(
             NotificationOpenedActivity::class.java,
             tapIntent("case1-notification", reference = "ref-1"),
         ).create()
 
-        verify { Dito.notificationClick(any(), any()) }
+        verify(exactly = 0) { Dito.notificationClick(any(), any()) }
+        controller.destroy()
+    }
+
+    @Test
+    fun `nao registra o clique quando o SDK fica sem credencial`() {
+        every { Dito.initInBackground(any()) } returns Unit
+
+        val controller = Robolectric.buildActivity(
+            NotificationOpenedActivity::class.java,
+            tapIntent("case2-notification", reference = "ref-2"),
+        ).create()
+
+        verify(exactly = 1) { Dito.initInBackground(any()) }
+        verify(exactly = 0) { Dito.notificationClick(any(), any()) }
         controller.destroy()
     }
 
     @Test
     fun `registra o clique no corpo sem reference no payload`() {
-        every { Dito.init(any<Context>(), null) } returns Unit
+        every { Dito.isInitialized() } returns true
 
         val controller = Robolectric.buildActivity(
             NotificationOpenedActivity::class.java,
@@ -92,7 +102,7 @@ class NotificationOpenedActivityTest {
 
     @Test
     fun `ignora o clique sem notification id`() {
-        every { Dito.init(any<Context>(), null) } returns Unit
+        every { Dito.isInitialized() } returns true
 
         val controller = Robolectric.buildActivity(
             NotificationOpenedActivity::class.java,
