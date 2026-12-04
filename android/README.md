@@ -389,7 +389,7 @@ fun registerDevice(token: String?, callback: ((DitoOperationStatus?, Throwable?)
 
 **Retorno**: Nenhum
 
-**Possíveis Erros**: Nenhum (método retorna silenciosamente se token for null ou vazio)
+**Possíveis Erros**: Nenhum. Se o token for null ou vazio, o método retorna sem enviar e **sem chamar o callback**; quem espera o callback deve tratar esse caso antes
 
 **Exemplo**:
 ```kotlin
@@ -407,7 +407,7 @@ FirebaseMessaging.getInstance().token.addOnCompleteListener { task ->
 **Notas**:
 - Deve ser chamado após obter o token FCM do Firebase
 - O token deve ser atualizado sempre que o Firebase gerar um novo token
-- Se o token for null ou vazio, o método retorna silenciosamente
+- Se o token for null ou vazio, o método retorna sem enviar e sem chamar o callback
 - Token já confirmado para o mesmo usuário sai como ping, sem novo cadastro: reabrir o app não gera outro `assinou-mobile-push` no perfil. Token novo, outro usuário ou login depois do `logout` saem como cadastro
 - Se o cadastro falhar com o identify do usuário já aceito, o token sai de novo nas passadas da fila offline, inclusive quando a rede volta, sem precisar de novo login
 
@@ -434,17 +434,18 @@ fun unregisterDevice(token: String?, callback: ((DitoOperationStatus?, Throwable
 
 **Exemplo**:
 ```kotlin
-val token = FirebaseMessaging.getInstance().token.result
-if (!token.isNullOrEmpty()) {
-    Dito.unregisterDevice(token) { _, error ->
-        if (error != null) Log.e("Dito", "unregister falhou", error)
+FirebaseMessaging.getInstance().token.addOnSuccessListener { token ->
+    if (!token.isNullOrEmpty()) {
+        Dito.unregisterDevice(token) { _, error ->
+            if (error != null) Log.e("Dito", "unregister falhou", error)
+        }
     }
 }
 ```
 
 **Notas**:
 - Use este método quando o app não deve mais receber push naquele aparelho (por exemplo, o usuário desabilitou notificações ou o app decide descadastrar no logout). Na troca de marca, ele é obrigatório (ver a ordem em [init com credencial em código](#init-com-credencial-em-código))
-- Se o token for null ou vazio, o método retorna silenciosamente
+- Se o token for null ou vazio, o método retorna sem enviar e sem chamar o callback
 - Na troca de marca, chame com a chave anterior ainda ativa e espere o callback antes do `init` com a chave nova, que fecha a SDK em uso e cancela um envio que ainda não terminou. Se o callback vier com erro, o descadastro não é reenviado. Depois do `init`, chame `identify` e [`registerDevice`](#registerdevice) de novo: este método apaga o último token guardado, e o `identify` não o reenvia sozinho. O `logout` não descadastra o token (ver o [MIGRATION.md](MIGRATION.md#limite-troca-de-marca-no-mesmo-aparelho))
 
 ---
@@ -740,6 +741,8 @@ notificação só na central, sem som, vibração nem heads-up. Serve ao app que
 interromper quem está com ele aberto; o padrão é `silent = false`, que exibe como sempre:
 
 ```kotlin
+private val ditoHandler by lazy { DitoNotificationHandler(applicationContext) }
+
 override fun onMessageReceived(remoteMessage: RemoteMessage) {
     if (ditoHandler.canHandle(remoteMessage)) {
         ditoHandler.handleNotification(remoteMessage, silent = appEmPrimeiroPlano())
@@ -749,7 +752,8 @@ override fun onMessageReceived(remoteMessage: RemoteMessage) {
 }
 ```
 
-O `canHandle` só aceita `channel` exatamente igual a `"DITO"`.
+O `appEmPrimeiroPlano()` é do app: a SDK não sabe se o app está aberto. O `canHandle` só
+aceita `channel` exatamente igual a `"DITO"`.
 
 ### Customização de Notificações com `DitoNotificationOptions` (recomendado)
 
