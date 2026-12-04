@@ -471,7 +471,8 @@ start por push a única fonte é o `Info.plist`.
 diferentes. No Android com X-Api-Key (3.10.0 ou mais nova), o manifest só deixa de ser
 necessário depois que o app rodou o `initialize` por código uma vez na instalação.
 
-No Flutter, o modo X-Api-Key é o `initializeWithApiKey`.
+No Flutter, o modo X-Api-Key é o `initializeWithApiKey`. No React Native, é o `initialize`
+sem `apiSecret`. Detalhes no [README do React Native](../react-native/README.md#push-não-aparece-ou-clique-não-é-registrado-com-o-app-fechado-android).
 
 ## 4-C · Android, com a credencial fora do commit
 
@@ -559,8 +560,10 @@ Guarde e reutilize a instância. O único membro estático é `DitoSdk.onNotific
 
 **React Native**:
 ```typescript
-await DitoSdk.initialize({ apiKey: ..., apiSecret: ... });
+await DitoSdk.initialize({ apiKey: ... });                  // chave móvel
+await DitoSdk.initialize({ apiKey: ..., apiSecret: ... });  // modo legado
 ```
+Use uma das duas, conforme o modo combinado na Q3.
 
 **Android nativo** — `Application.onCreate()`:
 ```kotlin

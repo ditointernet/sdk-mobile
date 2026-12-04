@@ -267,16 +267,20 @@ class DitoSdkModule: RCTEventEmitter {
 
   @objc
   func initialize(_ apiKey: String, apiSecret: String, resolver resolve: @escaping RCTPromiseResolveBlock, rejecter reject: @escaping RCTPromiseRejectBlock) {
-    if apiKey.isEmpty || apiSecret.isEmpty {
+    if apiKey.isEmpty {
       reject(
         "INVALID_CREDENTIALS",
-        "apiKey and apiSecret are required and cannot be empty",
+        "apiKey is required and cannot be empty",
         nil
       )
       return
     }
 
-    Dito.configure(appKey: apiKey, appSecret: apiSecret)
+    if apiSecret.isEmpty {
+      Dito.configure(apiKey: apiKey, bundleId: Bundle.main.bundleIdentifier ?? "")
+    } else {
+      Dito.configure(appKey: apiKey, appSecret: apiSecret)
+    }
     resolve(nil)
   }
 

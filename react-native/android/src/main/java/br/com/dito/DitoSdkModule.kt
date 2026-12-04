@@ -63,20 +63,6 @@ class DitoSdkModule(reactContext: ReactApplicationContext) :
         private var clickDataListenerInstalled: Boolean = false
 
         /**
-         * userInfo do clique que está sendo processado neste exato momento.
-         *
-         * O evento em JavaScript expõe `log_id`, `notification_name` e `user_id`, e a bridge
-         * lê os três deste mapa, não do [NotificationResult] (que também os carrega). Quando o
-         * clique entra por [handleNotificationClick] o mapa completo está em mãos, então ele
-         * fica aqui para o listener completar o evento; no clique que nasce na notificação
-         * nativa ele não existe e os três campos chegam vazios ao JavaScript.
-         * `Dito.notificationClick` invoca o listener de forma síncrona, então não há janela
-         * para o valor vazar para outro clique.
-         */
-        @Volatile
-        private var pendingClickUserInfo: Map<String, String>? = null
-
-        /**
          * Clique que chegou sem ninguém do lado do JavaScript para receber.
          *
          * Guardado como mapa comum, e não como `WritableMap`: um `WritableMap` só pode ser
@@ -104,7 +90,8 @@ class DitoSdkModule(reactContext: ReactApplicationContext) :
          * Handles a push notification and processes it if it belongs to Dito channel.
          *
          * This method should be called from your Firebase Messaging Service's onMessageReceived method.
-         * It verifies if the notification belongs to the Dito channel (channel == "Dito") and processes it accordingly.
+         * It verifies if the notification belongs to the Dito channel (channel "DITO", case-insensitive)
+         * and processes it accordingly.
          *
          * @param context The application context
          * @param message The RemoteMessage received from Firebase
@@ -115,7 +102,7 @@ class DitoSdkModule(reactContext: ReactApplicationContext) :
             if (!isDitoChannel(message)) {
                 return false
             }
-            ensureInitialized(context)
+            if (!ensureInitialized(context)) return false
             processNotificationData(message.data["data"])
             return true
         }
@@ -140,15 +127,25 @@ class DitoSdkModule(reactContext: ReactApplicationContext) :
         @Volatile
         private var ditoInitialized: Boolean = false
 
-        private fun ensureInitialized(context: Context) {
+        /**
+         * Tenta inicializar a SDK e diz se ela está pronta para uso.
+         *
+         * O `Dito.init` usa a `API_KEY` do manifest ou, sem ela, a chave do último
+         * `DitoSdk.initialize` do JavaScript, que fica gravada no aparelho. Ele só lança quando
+         * não há nenhuma das duas, como num push com o app fechado antes do primeiro `initialize`.
+         * Quem chama precisa parar aí: seguir para a SDK acessaria o `tracker` ainda não
+         * inicializado e derrubaria o app.
+         */
+        private fun ensureInitialized(context: Context): Boolean {
             installClickDataListener()
-            if (ditoInitialized) return
+            if (ditoInitialized) return true
             try {
                 Dito.init(context, null)
                 ditoInitialized = true
             } catch (e: RuntimeException) {
                 android.util.Log.w("DitoSdkModule", "Dito SDK not initialized: ${e.message}")
             }
+            return ditoInitialized
         }
 
         /**
@@ -169,7 +166,7 @@ class DitoSdkModule(reactContext: ReactApplicationContext) :
             val previous = Dito.notificationClickDataListener
             Dito.notificationClickDataListener = { result ->
                 previous?.invoke(result)
-                emitNotificationClickEvent(result, pendingClickUserInfo ?: emptyMap())
+                emitNotificationClickEvent(result)
             }
         }
 
@@ -234,7 +231,7 @@ class DitoSdkModule(reactContext: ReactApplicationContext) :
             if (!userInfo["channel"].equals("DITO", ignoreCase = true)) {
                 return false
             }
-            ensureInitialized(context)
+            if (!ensureInitialized(context)) return false
             val normalizedUserInfo = normalizeClickUserInfo(userInfo)
             // A sobrecarga de um argumento **não** invoca o `notificationClickDataListener`,
             // então com ela o JavaScript nunca seria avisado. A de dois argumentos invoca — o
@@ -245,12 +242,7 @@ class DitoSdkModule(reactContext: ReactApplicationContext) :
             //
             // A emissão para o JavaScript acontece no listener, que cobre este caminho e o do
             // toque em botão. Emitir aqui também duplicaria o evento.
-            pendingClickUserInfo = normalizedUserInfo
-            try {
-                Dito.notificationClick(normalizedUserInfo, null)
-            } finally {
-                pendingClickUserInfo = null
-            }
+            Dito.notificationClick(normalizedUserInfo, null)
             return true
         }
 
@@ -271,24 +263,18 @@ class DitoSdkModule(reactContext: ReactApplicationContext) :
         /**
          * Monta o evento a partir do [NotificationResult] e o entrega, ou o guarda.
          *
-         * [userInfo] é o mapa cru do clique quando ele veio de [handleNotificationClick], e
-         * serve só para completar os campos que o [NotificationResult] não carrega. Quando o
-         * clique nasce na notificação nativa esses três campos vêm vazios — o `PendingIntent`
-         * não transporta `log_id`/`notification_name`. Antes desta mudança o evento nem
-         * existia nesse caminho, então não há regressão.
+         * Usuário, `log_id` e `notification_name` vêm do próprio [NotificationResult], tanto no
+         * toque em notificação desenhada pela SDK quanto no clique repassado por [handleNotificationClick].
          */
         @JvmStatic
-        private fun emitNotificationClickEvent(
-            result: NotificationResult,
-            userInfo: Map<String, String>,
-        ) {
+        private fun emitNotificationClickEvent(result: NotificationResult) {
             val payload = HashMap<String, Any?>()
             payload["deeplink"] = result.deepLink
             payload["notificationId"] = result.notificationId
             payload["reference"] = result.reference
-            payload["logId"] = userInfo["log_id"] ?: ""
-            payload["notificationName"] = userInfo["notification_name"] ?: ""
-            payload["userId"] = userInfo["user_id"] ?: ""
+            payload["logId"] = result.logId
+            payload["notificationName"] = result.notificationName
+            payload["userId"] = result.userId
             payload["actionId"] = result.actionId
             payload["actionLabel"] = result.actionLabel
             payload["customData"] = result.customData
@@ -358,10 +344,10 @@ class DitoSdkModule(reactContext: ReactApplicationContext) :
     @ReactMethod
     fun initialize(apiKey: String, apiSecret: String, promise: Promise) {
         try {
-            if (apiKey.isEmpty() || apiSecret.isEmpty()) {
+            if (apiKey.isEmpty()) {
                 promise.reject(
                     "INVALID_CREDENTIALS",
-                    "apiKey and apiSecret are required and cannot be empty",
+                    "apiKey is required and cannot be empty",
                     null
                 )
                 return
@@ -492,6 +478,14 @@ class DitoSdkModule(reactContext: ReactApplicationContext) :
         }
     }
 
+    /**
+     * Remove o token e só resolve a promise quando o envio termina.
+     *
+     * O envio roda numa coroutine do `Tracker` da SDK, e um `initialize` seguinte com outra
+     * chave fecha esse `Tracker` e cancela o que estiver em andamento. Quem troca de marca
+     * descadastra o token na marca antiga antes de inicializar a nova, então precisa esperar
+     * o envio acabar: por isso a promise espera o callback da SDK em vez de resolver na hora.
+     */
     @ReactMethod
     fun unregisterDeviceToken(token: String, promise: Promise) {
         try {
@@ -504,8 +498,17 @@ class DitoSdkModule(reactContext: ReactApplicationContext) :
                 return
             }
 
-            Dito.unregisterDevice(token)
-            promise.resolve(null)
+            Dito.unregisterDevice(token) { _, error ->
+                if (error != null) {
+                    promise.reject(
+                        "NETWORK_ERROR",
+                        "Failed to unregister device token: ${error.message}",
+                        error
+                    )
+                    return@unregisterDevice
+                }
+                promise.resolve(null)
+            }
         } catch (e: Exception) {
             promise.reject(
                 "NETWORK_ERROR",
