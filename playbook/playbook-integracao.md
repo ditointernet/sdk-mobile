@@ -441,7 +441,7 @@ tem os nomes antigos, ele roda sem credencial e sem erro visível.
 name/bundle id. Os dois presentes → modelo legado (`platform_api_key` + assinatura
 SHA1). Ambos são modos válidos; escolha combinada na Q3.
 
-## 4-B · Flutter e React Native: a chave no manifest **não é opcional**
+## 4-B · Flutter e React Native: credencial no processo aberto pelo push
 
 Este é o item que mais quebra integração híbrida, e o sintoma engana.
 
@@ -469,8 +469,7 @@ start por push a única fonte é o `Info.plist`.
 diferentes. No Android com X-Api-Key (3.10.0 ou mais nova), o manifest só deixa de ser
 necessário depois que o app rodou o `initialize` por código uma vez na instalação.
 
-No React Native, o modo X-Api-Key é o `initialize` sem `apiSecret`. Detalhes no
-[README do React Native](../react-native/README.md#android).
+No Flutter, o modo X-Api-Key é o `initializeWithApiKey`.
 
 ## 4-C · Android, com a credencial fora do commit
 
