@@ -1,3 +1,34 @@
+### Funcionalidades
+
+- feat(react-native): initialize so com a chave movel tambem no ios (NOT-5648) (b7025f8)
+- feat(react-native): initialize so com a chave movel (NOT-5648) (9b9bcb5)
+- feat(react-native): clique no JS traz userId, logId e notificationName (NOT-5635) (43109ee)
+
+### Correções
+
+- fix(react-native): unregisterDeviceToken so resolve depois do envio (NOT-5648) (0fa0e04)
+- fix(react-native): push sem chave no manifest nao derruba o app (NOT-5648) (d39b4e1)
+- fix(react-native): bridge expoe a SDK Android ao app (NOT-5636) (1c10f46)
+
+### Outros
+
+- Merge remote-tracking branch 'origin/main' into feat/NOT-5636-rn-bridge-expoe-sdk (8310ad1)
+- Merge pull request #59 from ditointernet/feat/NOT-5705-docs-react-native (1920c22)
+- docs(react-native): readme sem prazo da sdk android e pod ios na 3.7.0 (NOT-5705) (26c2531)
+- docs(react-native): push da dito ignorado tambem no setBackgroundMessageHandler (NOT-5705) (98878b5)
+- docs(react-native): unregisterDeviceToken no android rejeita quando o envio falha (NOT-5705) (60840de)
+- docs(react-native): no ios, trocar de modo no initialize pede reiniciar o app (NOT-5648) (b55808b)
+- docs(react-native): troca de marca inicializa a chave anterior antes do descadastro (NOT-5705) (003a26d)
+- docs(react-native): troca de marca espera o descadastro e recadastra o token (NOT-5705) (1bd2174)
+- Merge branch 'feat/NOT-5648-rn-initialize-so-chave' into feat/NOT-5705-docs-react-native (df838c3)
+- docs(react-native): readme com chave movel, handler recomendado e sdk android 3.10.0 (NOT-5705) (aeb14c6)
+- Merge branch 'feat/NOT-5648-rn-initialize-so-chave' into feat/NOT-5705-docs-react-native (70c2abc)
+- docs(react-native): apiSecret undefined no initialize passa a usar a chave movel (NOT-5648) (2a2143e)
+- docs(react-native): kdoc do ensureInitialized cita a chave gravada do initialize (NOT-5648) (3bf1f5a)
+- Merge branch 'feat/NOT-5635-rn-clique-tres-campos' into feat/NOT-5648-rn-initialize-so-chave (5113f3f)
+- docs(react-native): kdoc do evento de clique em pt-br (NOT-5635) (abd5596)
+- docs(react-native): integracao do push para vendedores no React Native (NOT-5705) (e86ad65)
+
 ### Outros
 
 - chore(release): android 3.10.0 (61ed641)
