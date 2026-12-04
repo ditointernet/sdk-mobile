@@ -30,6 +30,8 @@ object NotificationDisplayHelper {
     private const val IMAGE_CONNECT_TIMEOUT_MS = 5_000
     private const val IMAGE_READ_TIMEOUT_MS = 10_000
 
+    private const val INTENT_URI_PREFIX = "dito-notification://"
+
     // Assinatura pública anterior, mantida para quem compilou contra o AAR antigo (sem NoSuchMethodError).
     fun showNotification(
         context: Context,
@@ -67,12 +69,14 @@ object NotificationDisplayHelper {
         customDataJson: String? = null,
         logId: String?,
         notificationName: String?,
+        silent: Boolean = false,
     ) {
         Log.d(TAG, "showNotification called - Title: $title, Message: $message")
 
         val notificationIdInt = System.currentTimeMillis().toInt()
 
         val intent = Intent(context, NotificationOpenedActivity::class.java).apply {
+            data = Uri.parse("$INTENT_URI_PREFIX$notificationIdInt/body")
             putExtra(Dito.DITO_NOTIFICATION_ID, notificationId)
             putExtra(Dito.DITO_NOTIFICATION_REFERENCE, reference)
             putExtra(Dito.DITO_DEEP_LINK, deepLink)
@@ -124,6 +128,7 @@ object NotificationDisplayHelper {
             .setStyle(NotificationCompat.BigTextStyle().bigText(message))
             .setPriority(NotificationCompat.PRIORITY_HIGH)
             .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+            .setSilent(silent)
 
         options.largeIconResId?.let { resId ->
             val largeBitmap = BitmapFactory.decodeResource(context.resources, resId)
@@ -207,6 +212,7 @@ object NotificationDisplayHelper {
 
         actions.forEachIndexed { index, notificationAction ->
             val actionIntent = Intent(context, NotificationOpenedActivity::class.java).apply {
+                data = Uri.parse("$INTENT_URI_PREFIX$systemNotificationId/action/$index")
                 putExtra(Dito.DITO_NOTIFICATION_ID, notificationId)
                 putExtra(Dito.DITO_NOTIFICATION_REFERENCE, reference)
                 putExtra(Dito.DITO_DEEP_LINK, notificationAction.link)
