@@ -64,7 +64,7 @@ pod install
 cd ..
 ```
 
-O SDK iOS será instalado automaticamente do monorepo. Para mais detalhes, consulte o [iOS README](../ios/README.md).
+O SDK iOS vem do pod `DitoSDK` publicado no CocoaPods, hoje na 3.7.0. Para mais detalhes, consulte o [iOS README](../ios/README.md).
 
 #### Android
 
@@ -76,11 +76,110 @@ O plugin depende do artefato `br.com.dito:ditosdk` publicado no Maven Central, c
 
 Para configurar credenciais e push, siga o [Android README](../android/README.md).
 
+A credencial gravada pelo `initialize`, o `userId`, o `logId` e o `notificationName` no clique e o `silent` do `DitoNotificationHandler` precisam da SDK Android a partir da 3.10.0. A versão que a bridge fixa (`DITO_ANDROID_SDK_VERSION` em `android/build.gradle` deste pacote) sobe junto com cada release da SDK Android. Para testar uma versão da SDK Android ainda não publicada, use a SDK local (seção abaixo).
+
+Quando o push chega ou é tocado com o app fechado, o Android abre um processo novo em que o JavaScript ainda não rodou. Nesse processo a SDK nativa usa a credencial do `AndroidManifest.xml`, se houver. Sem ela, usa a chave móvel gravada no aparelho pelo último `DitoSdk.initialize()`, mas só se esse `initialize` foi no modo chave móvel (sem `apiSecret`). No modo legado (`apiKey` + `apiSecret`), nada que autentique é gravado, e o push com app fechado só é registrado com a credencial no manifesto.
+
+Por isso, com a chave móvel, declarar a credencial no manifesto é opcional: sem ela, o push com app fechado só é registrado depois que o app rodou o `initialize` pelo menos uma vez nesta instalação (ver [Configure o AndroidManifest.xml](../android/README.md#1-configure-o-androidmanifestxml)). Se declarar, use a mesma credencial passada ao `initialize`, porque o manifesto tem prioridade. Com a chave móvel, declare só a `API_KEY`, sem a `API_SECRET`:
+
+```xml
+<application>
+    <meta-data
+        android:name="br.com.dito.API_KEY"
+        android:value="your-mobile-key" />
+</application>
+```
+
+Com `apiKey` + `apiSecret` (modo legado), declare também `br.com.dito.API_SECRET` com o secret; nesse modo o manifesto é o único caminho para o push com app fechado.
+
+##### Expo com CNG (`expo prebuild`)
+
+A SDK ainda não traz config plugin. Em projetos Expo com CNG, `android/` é gerado a cada `prebuild`, então o serviço de push e o manifesto (ver [Android](#android-1), logo após Tratamento de Erros) e o `MainApplication` (ver [O clique que abriu o app](#o-clique-que-abriu-o-app)) precisam de um config plugin do próprio app, senão somem no próximo `prebuild --clean`. Exemplo com `@react-native-firebase/messaging`, com o serviço Kotlin versionado em `plugins/with-dito-sdk/MyFirebaseMessagingService.kt`:
+
+```javascript
+// plugins/with-dito-sdk/index.js
+const { AndroidConfig, withAndroidManifest, withDangerousMod, withMainApplication } = require('expo/config-plugins');
+const fs = require('fs');
+const path = require('path');
+
+const RN_FIREBASE_SERVICE = 'io.invertase.firebase.messaging.ReactNativeFirebaseMessagingService';
+const DITO_SERVICE = '.MyFirebaseMessagingService';
+
+const withDitoManifest = (config) =>
+  withAndroidManifest(config, (manifestConfig) => {
+    const manifest = AndroidConfig.Manifest.ensureToolsAvailable(manifestConfig.modResults);
+    const application = AndroidConfig.Manifest.getMainApplicationOrThrow(manifest);
+
+    application.service = [
+      ...(application.service ?? []).filter((service) => ![RN_FIREBASE_SERVICE, DITO_SERVICE].includes(service.$['android:name'])),
+      { $: { 'android:name': RN_FIREBASE_SERVICE, 'tools:node': 'remove' } },
+      {
+        $: { 'android:name': DITO_SERVICE, 'android:exported': 'false' },
+        'intent-filter': [{ action: [{ $: { 'android:name': 'com.google.firebase.MESSAGING_EVENT' } }] }],
+      },
+    ];
+
+    manifestConfig.modResults = manifest;
+    return manifestConfig;
+  });
+
+const withDitoMainApplication = (config) =>
+  withMainApplication(config, (mainApplicationConfig) => {
+    const { contents } = mainApplicationConfig.modResults;
+    if (contents.includes('installNotificationClickListener')) return mainApplicationConfig;
+
+    const importAnchor = /^(import com\.facebook\.react\.PackageList)/m;
+    const onCreateAnchor = /(ApplicationLifecycleDispatcher\.onApplicationCreate\(this\))/;
+    if (!importAnchor.test(contents) || !onCreateAnchor.test(contents)) {
+      throw new Error('with-dito-sdk: o MainApplication gerado mudou de formato; ajuste os regex do plugin.');
+    }
+
+    mainApplicationConfig.modResults.contents = contents
+      .replace(importAnchor, 'import br.com.dito.DitoSdkModule\n$1')
+      .replace(onCreateAnchor, '$1\n    DitoSdkModule.installNotificationClickListener(this)');
+    return mainApplicationConfig;
+  });
+
+const withDitoService = (config) =>
+  withDangerousMod(config, [
+    'android',
+    async (dangerousConfig) => {
+      const androidPackage = AndroidConfig.Package.getPackage(dangerousConfig);
+      const { platformProjectRoot, projectRoot } = dangerousConfig.modRequest;
+      const directory = path.join(platformProjectRoot, 'app/src/main/java', ...androidPackage.split('.'));
+      const source = await fs.promises.readFile(path.join(projectRoot, 'plugins/with-dito-sdk/MyFirebaseMessagingService.kt'), 'utf8');
+
+      await fs.promises.mkdir(directory, { recursive: true });
+      await fs.promises.writeFile(path.join(directory, 'MyFirebaseMessagingService.kt'), source.replace(/^package .*$/m, `package ${androidPackage}`));
+
+      return dangerousConfig;
+    },
+  ]);
+
+module.exports = (config) => withDitoService(withDitoMainApplication(withDitoManifest(config)));
+```
+
+Registre o plugin em `app.json` (ou `app.config.js`) e gere de novo o projeto nativo:
+
+```json
+{
+  "expo": {
+    "plugins": ["@react-native-firebase/app", "@react-native-firebase/messaging", "./plugins/with-dito-sdk"]
+  }
+}
+```
+
+```bash
+npx expo prebuild --platform android --clean
+```
+
+O plugin precisa ser em JavaScript (CommonJS): o Expo não transpila TypeScript de plugin referenciado por caminho. Se declarar a credencial no manifesto, acrescente o `meta-data` de `br.com.dito.API_KEY` no mesmo `withAndroidManifest`. O `minSdkVersion` 26 entra pelo `expo-build-properties` (`"android": { "minSdkVersion": 26 }`).
+
 ##### Testar com a SDK Android local (antes de um release)
 
-1. `cd android && VERSION_NAME=3.8.1-local ./gradlew :dito-sdk:publishReleasePublicationToMavenLocal`
+1. `cd android && VERSION_NAME=99.0.0-local ./gradlew :dito-sdk:publishReleasePublicationToMavenLocal`
 2. `touch react-native/android/.use_local_dito_android_sdk` (no pacote que o app usa; se instalou pelo npm, em `node_modules/@ditointernet/dito-sdk/android/`)
-3. `export DITO_ANDROID_SDK_VERSION=3.8.1-local` antes de compilar o app
+3. `export DITO_ANDROID_SDK_VERSION=99.0.0-local` antes de compilar o app
 
 Com o marcador, `br.com.dito` só é resolvido do `mavenLocal()`; use uma versão que não exista no Maven Central para não confundir artefatos. Sem o marcador, a SDK vem de google()/mavenCentral(). O default de `DITO_ANDROID_SDK_VERSION` tem de ser a versão de `android/dito-sdk/build.gradle.kts` (`scripts/check-version-pins.sh` reprova o contrário).
 
@@ -90,10 +189,7 @@ Com o marcador, `br.com.dito` só é resolvido do `mavenLocal()`; use uma versã
 import DitoSdk from '@ditointernet/dito-sdk';
 
 try {
-  await DitoSdk.initialize({
-    apiKey: 'your-api-key',
-    apiSecret: 'your-api-secret',
-  });
+  await DitoSdk.initialize({ apiKey: 'your-mobile-key' });
   console.log('SDK initialized successfully');
 } catch (error) {
   console.error('Failed to initialize:', error.message);
@@ -117,8 +213,8 @@ static async initialize(options: {
 **Parâmetros**:
 | Nome | Tipo | Obrigatório | Descrição |
 |------|------|-------------|-----------|
-| apiKey | string | Sim | Chave API fornecida pela Dito, ou a chave móvel quando `apiSecret` não é informado |
-| apiSecret | string | Não | Segredo API fornecido pela Dito; sem ele, a SDK inicializa no modo chave móvel |
+| apiKey | string | Sim | Chave móvel fornecida pela Dito ou, no modo legado, a chave API |
+| apiSecret | string | Não | Só no modo legado: segredo API fornecido pela Dito. Omita para usar a chave móvel |
 
 **Retorno**: `Promise<void>`
 
@@ -127,24 +223,32 @@ static async initialize(options: {
 - `DitoError` com código `INITIALIZATION_FAILED`: Se a inicialização falhar
 - `DitoError` com código `INVALID_CREDENTIALS`: Se as credenciais forem inválidas
 
-**Exemplo**:
+**Modo chave móvel**: sem `apiSecret` (omitido ou `undefined`), a `apiKey` vai como chave móvel (`X-Api-Key`) junto com o identificador do app, nas duas plataformas. No Android a SDK usa o package name do app, o mesmo modo do manifesto só com `API_KEY`. No iOS a bridge chama `Dito.configure(apiKey:bundleId:)` com o bundle id do app (`Bundle.main.bundleIdentifier`).
+
 ```typescript
 try {
-  await DitoSdk.initialize({
-    apiKey: 'your-api-key',
-    apiSecret: 'your-api-secret',
-  });
+  await DitoSdk.initialize({ apiKey: 'your-mobile-key' });
 } catch (error) {
   console.error('Failed to initialize:', error.message);
 }
 ```
 
-**Modo chave móvel**: `initialize({ apiKey })` sem `apiSecret` (ou com `apiSecret: undefined`) não dá erro: a `apiKey` vai como chave móvel (`X-Api-Key`) junto com o bundle id do app, no Android e no iOS. No iOS, o initialize só com a chave móvel passa a funcionar a partir desta versão. Atenção: se o seu app monta o `apiSecret` a partir de uma variável de ambiente e ela faltar no build, o initialize entra nesse modo sem avisar. Quem usa o modo legado deve conferir que o `apiSecret` existe antes de chamar o initialize.
+**Modo legado** (`apiKey` + `apiSecret`): com `apiSecret`, o comportamento é o de sempre (`apiKey` + assinatura SHA1 do secret).
+
+```typescript
+// modo legado
+await DitoSdk.initialize({
+  apiKey: 'your-api-key',
+  apiSecret: 'your-api-secret',
+});
+```
+
+Atenção: um `apiSecret` `undefined` não dá erro, ele faz o initialize entrar no modo chave móvel sem avisar. Se o seu app monta o `apiSecret` a partir de uma variável de ambiente e ela faltar no build, é isso que acontece. Quem usa o modo legado deve conferir que o `apiSecret` existe antes de chamar o initialize. Já `apiSecret: ''` (string vazia) é rejeitado com `INVALID_PARAMETERS` antes de chegar ao nativo.
 
 No iOS, depois de um `initialize` só com a chave, um `initialize` com chave e secret na mesma execução continua enviando com a chave anterior. Para trocar de modo, reinicie o app.
 
 **Notas**:
-- Deve ser chamado apenas uma vez durante o ciclo de vida do app
+- Chame uma vez ao abrir o app; chame de novo só para trocar de marca (ver [unregisterDeviceToken](#unregisterdevicetoken))
 - Deve ser chamado antes de qualquer outro método do SDK
 
 ---
@@ -294,6 +398,7 @@ static async unregisterDeviceToken(token: string): Promise<void>
 **Possíveis Erros**:
 - `DitoError` com código `NOT_INITIALIZED`: Se o SDK não foi inicializado
 - `DitoError` com código `INVALID_PARAMETERS`: Se `token` for null ou vazio
+- `DitoError` com código `NETWORK_ERROR`: no Android, se o envio do descadastro falhar
 
 **Exemplo**:
 ```typescript
@@ -304,7 +409,38 @@ if (token) {
 ```
 
 **Notas**:
-- Use este método quando o usuário fizer logout ou desabilitar notificações
+- Use este método quando o app não deve mais receber push naquele aparelho (por exemplo, o usuário desabilitou notificações ou o app decide descadastrar no logout). Na troca de marca, ele é obrigatório (ver a nota **Troca de marca** logo abaixo)
+- No Android, a Promise só resolve depois do envio e rejeita com `NETWORK_ERROR` se ele falhar; um descadastro que falha não é reenviado. Antes desta versão, a Promise resolvia na hora, sem esperar o envio: quem chama com `await` sem `try/catch` precisa tratar a rejeição
+- No iOS, a Promise resolve sem esperar o envio e falha de rede não rejeita: o descadastro entra na fila de retry. A chave usada é a que estiver ativa quando o descadastro é processado, então um `initialize` com outra chave logo em seguida pode fazer o descadastro sair com a chave nova
+
+**Troca de marca**: a SDK não descadastra o token da marca anterior. O app faz isso sozinho, só quando a marca muda (não no logout nem na troca de usuário da mesma marca):
+
+1. compara a chave nova com a chave anterior, que o próprio app guarda no aparelho;
+2. se mudou, chama `initialize` com a chave anterior. Com o app recém-aberto, a SDK ainda não foi inicializada, e sem isso o `unregisterDeviceToken` rejeita com `NOT_INITIALIZED`;
+3. chama `await DitoSdk.unregisterDeviceToken(token)` dentro de um `try/catch`: uma falha não interrompe a troca, o app só a registra. No Android, a Promise só resolve depois do envio, porque o `initialize` com outra chave fecha a SDK em uso e cancela um envio que ainda não terminou; se ela rejeitar (sem rede, por exemplo), o descadastro não é reenviado e o token continua cadastrado na marca anterior;
+4. chama `initialize` com a chave nova e guarda essa chave no aparelho para a próxima comparação. Onde guardar fica a critério do app;
+5. chama `identify` e depois `registerDeviceToken(token)` de novo. No Android, o `unregisterDeviceToken` apaga o último token guardado, então o `identify` na marca nova não o reenvia sozinho.
+
+```typescript
+if (previousApiKey && previousApiKey !== newApiKey) {
+  try {
+    await DitoSdk.initialize({ apiKey: previousApiKey });
+    await DitoSdk.unregisterDeviceToken(token);
+  } catch (error) {
+    console.warn('Falha ao descadastrar o token da marca anterior', error);
+  }
+}
+await DitoSdk.initialize({ apiKey: newApiKey });
+await saveApiKey(newApiKey);
+await DitoSdk.identify({ id: userId });
+await DitoSdk.registerDeviceToken(token);
+```
+
+`previousApiKey` é a última chave que o app guardou e `saveApiKey` é a forma do app de guardar a nova; nenhuma das duas é da SDK.
+
+Limite no iOS: o `await` não garante a ordem, porque a Promise resolve antes do envio e o descadastro usa a chave que estiver ativa quando é processado. Com o `initialize` da marca nova logo em seguida, ele pode sair com a chave nova, e o token continua cadastrado na marca anterior.
+
+A bridge não expõe `logout` nem `clearStoredCredential` da SDK Android; no Android, a credencial gravada passa a ser a do novo `initialize`. Detalhes do lado Android no [MIGRATION.md](../android/MIGRATION.md#limite-troca-de-marca-no-mesmo-aparelho).
 
 ## 🔔 Push Notifications
 
@@ -421,7 +557,7 @@ class MainApplication : Application(), ReactApplication {
 |---|---|---|
 | `deeplink` | `string` | destino já resolvido para esta interação |
 | `notificationId`, `reference` | `string` | ids da notificação |
-| `logId`, `notificationName`, `userId` | `string` | vazios quando o clique nasce na notificação nativa — o `PendingIntent` não transporta esses campos |
+| `logId`, `notificationName`, `userId` | `string` | vazios só quando o push não traz `log_id`, `notification_name` ou `user_id` |
 | `actionId`, `actionLabel` | `string` | vazios num toque no corpo |
 | `customData` | `Record<string, string>` | custom data da campanha |
 
@@ -467,10 +603,7 @@ Todas as mensagens de erro incluem detalhes adicionais sobre como resolver o pro
 import DitoSdk, { DitoErrorCode } from '@ditointernet/dito-sdk';
 
 try {
-  await DitoSdk.initialize({
-    apiKey: apiKey,
-    apiSecret: apiSecret,
-  });
+  await DitoSdk.initialize({ apiKey: mobileKey });
 } catch (error: any) {
   switch (error.code) {
     case DitoErrorCode.INITIALIZATION_FAILED:
@@ -487,7 +620,96 @@ try {
 
 ### Android
 
-No seu `FirebaseMessagingService`, chame o método estático para interceptar notificações:
+O Android entrega o push a um único serviço com `com.google.firebase.MESSAGING_EVENT`, então o app deve ter só um. Nele, use o `DitoNotificationHandler` da SDK Android, que é o caminho recomendado: ele exibe a notificação (com imagem e botões), registra o recebimento, grava o push no inbox e cuida do token novo. Com o app fechado, ele inicializa a SDK pela credencial do manifesto ou, sem ela, pela chave móvel gravada pelo último `initialize`. `handleNotification(remoteMessage, silent = true)` exibe a notificação só na central, sem som, vibração nem heads-up.
+
+```kotlin
+import br.com.dito.ditosdk.notification.DitoNotificationHandler
+import com.google.firebase.messaging.FirebaseMessagingService
+import com.google.firebase.messaging.RemoteMessage
+
+class MyFirebaseMessagingService : FirebaseMessagingService() {
+    private val ditoHandler by lazy { DitoNotificationHandler(applicationContext) }
+
+    override fun onMessageReceived(remoteMessage: RemoteMessage) {
+        if (ditoHandler.canHandle(remoteMessage)) {
+            ditoHandler.handleNotification(remoteMessage)
+            return
+        }
+        // Processar outras notificações normalmente
+    }
+
+    override fun onNewToken(token: String) {
+        ditoHandler.handleNewToken(token)
+    }
+}
+```
+
+#### Com `@react-native-firebase/messaging`
+
+Se o app usa `@react-native-firebase/messaging`, a biblioteca já declara o próprio serviço. Nesse caso, estenda `ReactNativeFirebaseMessagingService` em vez de `FirebaseMessagingService` e registre a sua classe no manifesto removendo a da biblioteca (`tools:node="remove"`). O `onMessageReceived` do serviço da biblioteca não faz nada (as mensagens chegam ao JavaScript por um receiver próprio dela); estender serve para manter o `onNewToken`, que avisa o JavaScript quando o token muda. Como esse receiver também entrega ao JavaScript os pushes da Dito, o `onMessage` e o `setBackgroundMessageHandler` do app devem ignorar os que têm `data.channel === "DITO"` (exemplo depois do manifesto); senão, um app que exibe notificação ali mostra o push da Dito duas vezes. O serviço fica assim:
+
+```kotlin
+import br.com.dito.ditosdk.notification.DitoNotificationHandler
+import com.google.firebase.messaging.RemoteMessage
+import io.invertase.firebase.messaging.ReactNativeFirebaseMessagingService
+
+class MyFirebaseMessagingService : ReactNativeFirebaseMessagingService() {
+    private val ditoHandler by lazy { DitoNotificationHandler(applicationContext) }
+
+    override fun onMessageReceived(remoteMessage: RemoteMessage) {
+        if (ditoHandler.canHandle(remoteMessage)) {
+            ditoHandler.handleNotification(remoteMessage)
+            return
+        }
+        super.onMessageReceived(remoteMessage)
+    }
+
+    override fun onNewToken(token: String) {
+        super.onNewToken(token)
+        ditoHandler.handleNewToken(token)
+    }
+}
+```
+
+```xml
+<service
+    android:name="io.invertase.firebase.messaging.ReactNativeFirebaseMessagingService"
+    tools:node="remove" />
+<service
+    android:name=".MyFirebaseMessagingService"
+    android:exported="false">
+    <intent-filter>
+        <action android:name="com.google.firebase.MESSAGING_EVENT" />
+    </intent-filter>
+</service>
+```
+
+No JavaScript, os dois handlers da biblioteca ignoram o push da Dito, que o `DitoNotificationHandler` já exibiu:
+
+```typescript
+import messaging, { FirebaseMessagingTypes } from '@react-native-firebase/messaging';
+
+const isDitoPush = (message: FirebaseMessagingTypes.RemoteMessage) =>
+  message.data?.channel === 'DITO';
+
+messaging().setBackgroundMessageHandler(async (message) => {
+  if (isDitoPush(message)) return;
+  // tratamento do app
+});
+
+messaging().onMessage(async (message) => {
+  if (isDitoPush(message)) return;
+  // tratamento do app
+});
+```
+
+#### Alternativa: `DitoSdkModule.handleNotification`
+
+A bridge também tem o método estático `DitoSdkModule.handleNotification(context, remoteMessage)`, com limites:
+
+- só registra a leitura de um push cujo payload vem aninhado na chave `data`; não exibe a notificação nem grava no inbox
+- sem a SDK inicializada, ele tenta inicializar pela `API_KEY` do manifesto ou, sem ela, pela credencial gravada pelo último `initialize`; se não conseguir, retorna `false`. A credencial só é gravada no modo chave móvel: no modo legado nada que autentique é gravado, e sem o manifesto o push com app fechado não é registrado
+- como `false` também é a resposta para push que não é da Dito, um push da Dito que chega antes da SDK inicializada cai no tratamento do app
 
 ```kotlin
 import br.com.dito.DitoSdkModule
@@ -496,14 +718,10 @@ import com.google.firebase.messaging.RemoteMessage
 
 class MyFirebaseMessagingService : FirebaseMessagingService() {
     override fun onMessageReceived(remoteMessage: RemoteMessage) {
-        // Verifica se a notificação é do canal Dito
         if (DitoSdkModule.handleNotification(this, remoteMessage)) {
-            // Notificação foi processada pelo Dito SDK
             return
         }
-
         // Processar outras notificações normalmente
-        // ...
     }
 }
 ```
@@ -537,10 +755,9 @@ extension AppDelegate: UNUserNotificationCenterDelegate {
         didReceive response: UNNotificationResponse,
         withCompletionHandler completionHandler: @escaping () -> Void
     ) {
-        let userInfo = response.notification.request.content.userInfo
-
-        // Verifica se a notificação é do canal Dito e processa o clique
-        DitoSdkModule.didReceiveNotificationClick(userInfo: userInfo) { deeplink in
+        // Verifica se a notificação é do canal Dito e processa o clique.
+        // A variante com `response` é a que leva ao JavaScript o `actionId` do botão tocado.
+        DitoSdkModule.didReceiveNotificationClick(response: response) { deeplink in
             // Processar deeplink se necessário
             // Navegar para deeplink
         }
@@ -550,7 +767,7 @@ extension AppDelegate: UNUserNotificationCenterDelegate {
 }
 ```
 
-**Importante**: As notificações são processadas apenas se o campo `channel` nos dados da notificação for igual a `"Dito"`. Caso contrário, os métodos retornam `false` e a notificação deve ser processada normalmente pelo app.
+**Importante**: As notificações são processadas apenas se o campo `channel` nos dados da notificação for `"DITO"`. Os métodos do `DitoSdkModule` (iOS e Android) aceitam qualquer caixa; o `DitoNotificationHandler.canHandle` do Android só aceita `"DITO"` exato. Caso contrário, os métodos retornam `false` e a notificação deve ser processada normalmente pelo app.
 
 ## 💡 Exemplos Completos
 
@@ -565,10 +782,7 @@ export default function App() {
   useEffect(() => {
     const initSDK = async () => {
       try {
-        await DitoSdk.initialize({
-          apiKey: 'your-api-key',
-          apiSecret: 'your-api-secret',
-        });
+        await DitoSdk.initialize({ apiKey: 'your-mobile-key' });
       } catch (error: any) {
         Alert.alert('Error', error.message);
       }
@@ -614,37 +828,34 @@ export default function App() {
 
 ## Troubleshooting
 
-### Erro: "Dito SDK requires API_KEY and API_SECRET to be configured in AndroidManifest.xml"
+### Push não aparece ou clique não é registrado com o app fechado (Android)
 
-**Solução**: Adicione as credenciais no `AndroidManifest.xml` do seu app:
+**Solução**: o processo aberto pelo push não passa pelo `DitoSdk.initialize()` do JavaScript; a SDK nativa usa a credencial do manifesto ou, sem ela, a gravada no último `initialize`. Confirme que o app rodou o `initialize` pelo menos uma vez desde a instalação, ou adicione as credenciais no `AndroidManifest.xml` do seu app, com a mesma credencial usada no `initialize` (com a chave móvel, só a `API_KEY`):
 
 ```xml
 <meta-data
     android:name="br.com.dito.API_KEY"
-    android:value="your-api-key" />
-<meta-data
-    android:name="br.com.dito.API_SECRET"
-    android:value="your-api-secret" />
+    android:value="your-mobile-key" />
 ```
+
+Com `apiKey` + `apiSecret` (modo legado), declare também `br.com.dito.API_SECRET` com o secret. Nesse modo nada que autentique fica gravado, então sem o manifesto o push com app fechado nunca é registrado.
 
 ### Erro: "Dito SDK is not initialized"
 
 **Solução**: Certifique-se de chamar `DitoSdk.initialize()` antes de usar qualquer outro método:
 
 ```typescript
-await DitoSdk.initialize({
-  apiKey: 'your-api-key',
-  apiSecret: 'your-api-secret',
-});
+await DitoSdk.initialize({ apiKey: 'your-mobile-key' });
 ```
 
 ### Push notifications não são interceptadas
 
 **Solução**:
-1. Verifique se o método estático está sendo chamado corretamente no código nativo
-2. Confirme que o campo `channel` na notificação é igual a `"Dito"`
-3. No Android, certifique-se de que o `FirebaseMessagingService` está configurado
-4. No iOS, verifique se o `UNUserNotificationCenterDelegate` está implementado
+1. Verifique se o serviço de push chama o `DitoNotificationHandler` (Android) e se o delegate chama os métodos estáticos do `DitoSdkModule` (iOS)
+2. Confirme que o campo `channel` na notificação é `"DITO"`
+3. Confirme que só um serviço do app recebe `com.google.firebase.MESSAGING_EVENT` (ver seção Android de push)
+4. No Android, certifique-se de que o `FirebaseMessagingService` está configurado
+5. No iOS, verifique se o `UNUserNotificationCenterDelegate` está implementado
 
 ### Erro: "Invalid email format"
 

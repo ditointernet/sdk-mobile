@@ -90,7 +90,8 @@ class DitoSdkModule(reactContext: ReactApplicationContext) :
          * Handles a push notification and processes it if it belongs to Dito channel.
          *
          * This method should be called from your Firebase Messaging Service's onMessageReceived method.
-         * It verifies if the notification belongs to the Dito channel (channel == "Dito") and processes it accordingly.
+         * It verifies if the notification belongs to the Dito channel (channel "DITO", case-insensitive)
+         * and processes it accordingly.
          *
          * @param context The application context
          * @param message The RemoteMessage received from Firebase
