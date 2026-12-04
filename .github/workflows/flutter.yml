@@ -137,12 +137,12 @@ jobs:
           - flutter: '3.38.10'
             label: 'AGP 8'
             built_in_kotlin: ''
-          # Entram com as tarefas que fazem o plugin compilar no AGP 9:
-          # a NOT-5673 (namespace próprio) descomenta a `false`, e a NOT-5674
-          # (kotlin-android condicional) descomenta a `true`.
-          # - flutter: '3.50.1'
-          #   label: 'AGP 9, builtInKotlin=false'
-          #   built_in_kotlin: 'false'
+          # Padrão do template do Flutter 3.50. Compila desde a NOT-5673 (namespace próprio).
+          - flutter: '3.50.1'
+            label: 'AGP 9, builtInKotlin=false'
+            built_in_kotlin: 'false'
+          # Entra com a NOT-5674 (kotlin-android condicional), que faz o plugin
+          # compilar no AGP 9 com o Kotlin embutido ligado.
           # - flutter: '3.50.1'
           #   label: 'AGP 9, builtInKotlin=true'
           #   built_in_kotlin: 'true'
