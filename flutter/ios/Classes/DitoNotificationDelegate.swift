@@ -11,6 +11,15 @@ final class DitoNotificationDelegate: NSObject, MessagingDelegate, UNUserNotific
   private weak var originalDelegate: UNUserNotificationCenterDelegate?
   private let lock = NSLock()
 
+  // Notificações que este delegate está tratando agora, pelo identifier do request.
+  // Servem para cortar um ciclo de repasse: quando o delegate anterior é o
+  // FlutterAppDelegate (setup do README do flutter_local_notifications), ele distribui o
+  // callback para todos os plugins, inclusive o firebase_messaging, que se encaixou por
+  // cima deste delegate e repassa de volta para cá. Sem a trava, o mesmo push volta
+  // indefinidamente até estourar a pilha. O UIKit chama estes callbacks na main thread.
+  private var presentingRequestIds = Set<String>()
+  private var respondingRequestIds = Set<String>()
+
   static let shared = DitoNotificationDelegate()
 
   private override init() {
@@ -247,6 +256,18 @@ extension DitoNotificationDelegate {
     willPresent notification: UNNotification,
     withCompletionHandler completionHandler: @escaping (UNNotificationPresentationOptions) -> Void
   ) {
+    // A trava abaixo não usa lock porque supõe a main thread. O assert só vale em debug.
+    assert(Thread.isMainThread, "willPresent fora da main thread: a trava de reentrada supõe a main")
+    let requestId = notification.request.identifier
+    // O mesmo push voltou enquanto ainda está sendo tratado: é o ciclo de repasse.
+    // Responde aqui, uma única vez, e não repassa de novo.
+    guard !presentingRequestIds.contains(requestId) else {
+      completionHandler([[.banner, .list, .sound, .badge]])
+      return
+    }
+    presentingRequestIds.insert(requestId)
+    defer { presentingRequestIds.remove(requestId) }
+
     let userInfo = notification.request.content.userInfo
     logPush(context: "Push received (foreground)", userInfo: userInfo)
     notifyFirebase(userInfo: userInfo)
@@ -263,6 +284,16 @@ extension DitoNotificationDelegate {
     didReceive response: UNNotificationResponse,
     withCompletionHandler completionHandler: @escaping () -> Void
   ) {
+    assert(Thread.isMainThread, "didReceive fora da main thread: a trava de reentrada supõe a main")
+    let requestId = response.notification.request.identifier
+    // Mesma trava do willPresent: sem ela, o clique é registrado em loop e o app cai.
+    guard !respondingRequestIds.contains(requestId) else {
+      completionHandler()
+      return
+    }
+    respondingRequestIds.insert(requestId)
+    defer { respondingRequestIds.remove(requestId) }
+
     let userInfo = response.notification.request.content.userInfo
     logPush(context: "Push tap received", userInfo: userInfo)
     notifyFirebase(userInfo: userInfo)
