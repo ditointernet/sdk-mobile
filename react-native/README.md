@@ -408,7 +408,7 @@ if (token) {
 
 **Notas**:
 - Use este método quando o app não deve mais receber push naquele aparelho (por exemplo, o usuário desabilitou notificações ou o app decide descadastrar no logout). Na troca de marca, ele é obrigatório (ver a nota **Troca de marca** logo abaixo)
-- No Android, a Promise só resolve depois do envio e rejeita com `NETWORK_ERROR` se ele falhar; um descadastro que falha não é reenviado
+- No Android, a Promise só resolve depois do envio e rejeita com `NETWORK_ERROR` se ele falhar; um descadastro que falha não é reenviado. Antes desta versão, a Promise resolvia na hora, sem esperar o envio: quem chama com `await` sem `try/catch` precisa tratar a rejeição
 - No iOS, a Promise resolve sem esperar o envio e falha de rede não rejeita: o descadastro entra na fila de retry. A chave usada é a que estiver ativa quando o descadastro é processado, então um `initialize` com outra chave logo em seguida pode fazer o descadastro sair com a chave nova
 
 **Troca de marca**: a SDK não descadastra o token da marca anterior. O app faz isso sozinho, só quando a marca muda (não no logout nem na troca de usuário da mesma marca):
