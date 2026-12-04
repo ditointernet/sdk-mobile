@@ -7,7 +7,7 @@
 #
 Pod::Spec.new do |s|
   s.name             = 'dito_sdk'
-  s.version          = '3.4.3'
+  s.version          = '3.4.4'
   s.summary          = 'Dito iOS SDK Plugin for Flutter'
   s.description      = <<-DESC
 Dito iOS SDK Plugin for Flutter
