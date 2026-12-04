@@ -13,7 +13,7 @@ export function validateApiSecret(apiSecret: string | null | undefined): void {
   if (!apiSecret || apiSecret.trim().length === 0) {
     throw createError(
       DitoErrorCode.INVALID_PARAMETERS,
-      'apiSecret is required and cannot be empty',
+      'apiSecret cannot be empty when provided',
     );
   }
 }

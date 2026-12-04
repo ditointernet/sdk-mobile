@@ -1,18 +1,19 @@
 import DitoSdk, { DitoErrorCode } from '../src/index';
 import { NativeModules } from 'react-native';
 
-const mockNativeModule = {
-  initialize: jest.fn(),
-  identify: jest.fn(),
-  track: jest.fn(),
-  registerDeviceToken: jest.fn(),
-};
+jest.mock('react-native', () => ({
+  NativeEventEmitter: jest.fn(),
+  NativeModules: {
+    DitoSdkModule: {
+      initialize: jest.fn(),
+      identify: jest.fn(),
+      track: jest.fn(),
+      registerDeviceToken: jest.fn(),
+    },
+  },
+}));
 
-jest.mock('react-native', () => {
-  const RN = jest.requireActual('react-native');
-  RN.NativeModules.DitoSdkModule = mockNativeModule;
-  return RN;
-});
+const mockNativeModule = NativeModules.DitoSdkModule;
 
 describe('DitoSdk', () => {
   beforeEach(() => {
@@ -34,6 +35,31 @@ describe('DitoSdk', () => {
         'test-api-secret',
       );
       expect(DitoSdk.isInitialized).toBe(true);
+    });
+
+    it('should initialize with the mobile key when apiSecret is omitted', async () => {
+      mockNativeModule.initialize.mockResolvedValue(undefined);
+
+      await DitoSdk.initialize({
+        apiKey: 'test-mobile-key',
+      });
+
+      expect(mockNativeModule.initialize).toHaveBeenCalledWith(
+        'test-mobile-key',
+        '',
+      );
+      expect(DitoSdk.isInitialized).toBe(true);
+    });
+
+    it('should throw INVALID_PARAMETERS error with empty apiKey and no apiSecret', async () => {
+      await expect(
+        DitoSdk.initialize({
+          apiKey: '',
+        }),
+      ).rejects.toMatchObject({
+        code: DitoErrorCode.INVALID_PARAMETERS,
+      });
+      expect(mockNativeModule.initialize).not.toHaveBeenCalled();
     });
 
     it('should throw NOT_INITIALIZED error when methods called before initialization', async () => {
