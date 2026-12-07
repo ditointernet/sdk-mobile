@@ -377,6 +377,7 @@ Future<void> unregisterDeviceToken(String token)
 **Possíveis Erros**:
 - `PlatformException` com código `NOT_INITIALIZED`: Se o SDK não foi inicializado
 - `PlatformException` com código `INVALID_PARAMETERS`: Se `token` for null ou vazio
+- `PlatformException` com código `NETWORK_ERROR` (Android): Se o envio do descadastro falhar, por exemplo sem internet
 
 **Exemplo**:
 ```dart
@@ -389,12 +390,20 @@ Future<void> unregisterDevice() async {
       await ditoSdk.unregisterDeviceToken(token);
     }
   } on PlatformException catch (e) {
+    if (e.code == 'NETWORK_ERROR') {
+      // Sem internet: o descadastro não chegou à Dito. Tente de novo depois.
+    }
     print('Error: ${e.message}');
   }
 }
 ```
 
+**Comportamento por plataforma**:
+- **Android**: o `Future` só completa depois que o descadastro é enviado. Se o envio falhar (por exemplo, sem internet), ele lança `PlatformException` com código `NETWORK_ERROR` e o descadastro **não** fica guardado para reenvio. Até a versão anterior do plugin, o `Future` completava na hora e a falha não chegava ao app: quem faz `await` sem `try/catch` passa a receber a exceção.
+- **iOS**: o `Future` ainda completa na hora, antes do envio. Sem internet, o SDK iOS guarda o descadastro e reenvia depois, sem erro para o app.
+
 **Notas**:
+- Para trocar de marca (descadastrar o token numa chave e chamar `initialize` com outra), faça `await` no `unregisterDeviceToken` antes do `initialize`: o `initialize` seguinte cancela o envio que ainda estiver em andamento
 - Use este método quando o usuário desabilitar notificações no dispositivo (não confundir com logout de identidade no CRM — esse fluxo ainda não está exposto no plugin Flutter)
 
 ---

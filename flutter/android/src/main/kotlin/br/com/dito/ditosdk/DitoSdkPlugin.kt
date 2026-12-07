@@ -24,6 +24,16 @@ class DitoSdkPlugin :
     private var context: Context? = null
     private var debugEnabled: Boolean = false
 
+    /**
+     * Pontos de troca para os testes unitários: o `Dito` é um `object` que o Mockito não
+     * substitui, e o JVM dos testes não tem a main thread do Android. Em produção são sempre
+     * estes valores padrão.
+     */
+    internal var unregisterDevice: (String, (DitoOperationStatus?, Throwable?) -> Unit) -> Unit =
+        { token, callback -> Dito.unregisterDevice(token, callback) }
+    internal var runOnMainThread: (() -> Unit) -> Unit =
+        { block -> Handler(Looper.getMainLooper()).post(block) }
+
     companion object {
         private const val NOTIFICATION_EVENTS_CHANNEL = "br.com.dito/notification_events"
         private const val NOTIFICATION_CLICK_EVENT = "notification_click"
@@ -413,9 +423,28 @@ class DitoSdkPlugin :
                     return
                 }
 
+                // Responde só quando o envio termina. Quem troca de marca descadastra o token na
+                // marca antiga antes de inicializar a nova, e o `initialize` seguinte fecha o
+                // `Tracker` da SDK e cancela o envio em andamento: o `await` no Dart precisa
+                // esperar o envio de verdade. O callback roda numa thread de fundo da SDK, e o
+                // `result` só pode ser respondido na main thread.
+                //
+                // Resposta única: se a SDK lança na hora (ex.: não inicializada), o callback não
+                // é chamado e só o `catch` responde; se não lança, só o callback responde.
                 try {
-                    Dito.unregisterDevice(token)
-                    result.success(null)
+                    unregisterDevice(token) { _, error ->
+                        runOnMainThread {
+                            if (error != null) {
+                                result.error(
+                                    "NETWORK_ERROR",
+                                    "Failed to unregister device token: ${error.message}",
+                                    null
+                                )
+                            } else {
+                                result.success(null)
+                            }
+                        }
+                    }
                 } catch (e: Exception) {
                     result.error(
                         "NETWORK_ERROR",
