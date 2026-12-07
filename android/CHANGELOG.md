@@ -1,3 +1,7 @@
+### Outros
+
+- Merge remote-tracking branch 'origin/main' into docs/NOT-5551-migracao-anonimo (830b8c2)
+
 ### Funcionalidades
 
 - feat(android): clearStoredCredential apaga a credencial guardada (NOT-5647) (bbaeabd)

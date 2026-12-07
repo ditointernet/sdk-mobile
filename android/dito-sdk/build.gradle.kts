@@ -7,7 +7,7 @@ plugins {
 }
 
 group = "br.com.dito"
-version = System.getenv("VERSION_NAME") ?: "3.10.0"
+version = System.getenv("VERSION_NAME") ?: "3.10.1"
 
 android {
     namespace = "br.com.dito.ditosdk"
