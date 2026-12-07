@@ -1,5 +1,53 @@
 ### Funcionalidades
 
+- feat(android): clearStoredCredential apaga a credencial guardada (NOT-5647) (bbaeabd)
+- feat(android): token repetido vai como ping, sem novo cadastro (NOT-5637) (453a1d8)
+- feat(android): push com o app aberto pode aparecer sem som (NOT-5639) (550c0c9)
+- feat(android): chave do initialize guardada no aparelho e fila com dono (NOT-5647) (63b5b62)
+- feat(android): token que falha por rede sai quando ela volta (NOT-5638) (af63786)
+- feat(android): clique traz userId, logId e notificationName (NOT-5634) (aad9288)
+
+### Correções
+
+- fix(android): modo legado nao grava no disco nada que autentique (NOT-5647) (b081bc4)
+- fix(android): troca de credencial nao reaproveita o Tracker ja fechado (NOT-5647) (36f1401)
+- fix(android): troca de credencial fecha o Tracker antigo antes de zerar o usuario (NOT-5647) (f74b5a2)
+- fix(android): token sai uma vez so por passada apos o identify pendente (NOT-5638) (c55175c)
+- fix(android): falha de outra chave nao arma a espera da fila ativa (NOT-5647) (aef5497)
+- fix(android): espera de evento de outra chave conta da entrada na fila (NOT-5647) (3b27d0d)
+- fix(android): troca de marca reenvia identify e token na marca nova (NOT-5647) (4c7fe6f)
+- fix(android): falha no reenvio do token respeita a espera da fila (NOT-5638) (1ed77b5)
+- fix(android): initialize sem chave nao apaga a credencial guardada (NOT-5647) (440729f)
+- fix(android): init sem httpClientBuilder recria o Tracker montado com ele (NOT-5632) (256560f)
+- fix(android): init sem chave no manifest usa a credencial guardada (NOT-5647) (8c8f8d3)
+- fix(android): ping do token com identify pendente nao trava o mutex (NOT-5638) (c6688f8)
+- fix(android): init concorrente monta um Tracker so (NOT-5632) (6025b0e)
+- fix(android): construtor da 3.9.0 do NotificationResult continua disponivel (NOT-5634) (c489fdf)
+- fix(android): initialize com a mesma credencial mantem o Tracker (NOT-5632) (806336c)
+- fix(android): toque no corpo abre o push certo (NOT-5631) (eaa8e5e)
+
+### Outros
+
+- Merge pull request #48 from ditointernet/feat/NOT-5631-android-toque-no-corpo (2693c5e)
+- docs(android): exemplos de silent e unregister completos e callback do registerDevice (NOT-5704) (2c88d33)
+- docs(android): unregister fora do logout, a sdk e playbook 4-b igual ao do rn (NOT-5704) (1b20b9d)
+- docs(android): troca de marca espera o descadastro e recadastra o token (NOT-5704) (b949fad)
+- Merge branch 'feat/NOT-5647-android-credencial-runtime' into feat/NOT-5704-docs-android (fb9a2e3)
+- docs(android): troca de marca descadastra o token com a chave antiga antes do init (NOT-5647) (3a064de)
+- docs(android): readme e migration refletem credencial em runtime e troca de marca (NOT-5704) (e622492)
+- Merge branch 'feat/NOT-5647-android-credencial-runtime' into feat/NOT-5704-docs-android (0c17d89)
+- docs(android): migrar de API_KEY + API_SECRET para X-Api-Key conta como troca de marca (NOT-5647) (99e6ffd)
+- Merge branch 'feat/NOT-5638-android-token-fila' into feat/NOT-5647-android-credencial-runtime (9b085b7)
+- Merge branch 'feat/NOT-5637-android-token-ping' into feat/NOT-5638-android-token-fila (10b2f55)
+- Merge branch 'feat/NOT-5639-android-push-silencioso' into feat/NOT-5637-android-token-ping (232696c)
+- Merge branch 'feat/NOT-5634-android-clique-tres-campos' into feat/NOT-5639-android-push-silencioso (8a73e34)
+- Merge branch 'feat/NOT-5632-android-init-mantem-tracker' into feat/NOT-5634-android-clique-tres-campos (041287f)
+- test(android): clique pelo botao e push sem os campos no NotificationResult (NOT-5634) (e20fecf)
+- docs(android): kdoc de userId, logId e notificationName em portugues (NOT-5634) (6682448)
+- docs(android): integracao do push para vendedores no Android (NOT-5704) (038b298)
+
+### Funcionalidades
+
 - feat(android): clique e recebimento de push com dispatch_id, channel e name (NOT-5653) (f427ce1)
 - feat(android): reenvia a fila offline quando a rede volta (NOT-5599) (444eaff)
 - feat(android): enviar token e TRACK sem login como aparelho anonimo (NOT-5548) (d5fec16)

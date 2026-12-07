@@ -235,6 +235,14 @@ class TrackerOfflineTest {
     }
 
     @Test
+    fun `event should store when it was queued`() = runBlocking {
+        val before = System.currentTimeMillis()
+        trackerOffline.event(Event("purchase"), "a1", "2020-01-01T00:00:00.000+0000")
+
+        assertThat(trackerOffline.getAllEvents()?.first()?.queuedAt).isAtLeast(before)
+    }
+
+    @Test
     fun `getAllNotificationRead should return empty when no notifications`() = runBlocking {
         val notifications = trackerOffline.getAllNotificationRead()
 

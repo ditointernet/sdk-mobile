@@ -18,7 +18,7 @@ Com o Dito Android SDK você pode:
 
 | Requisito        | Versão Mínima |
 | ---------------- | ------------- |
-| Android API      | 25+           |
+| Android API      | 26+           |
 | Kotlin           | 1.9+          |
 | Gradle           | 7.0+          |
 | Firebase Android SDK | 20.0+     |
@@ -77,25 +77,34 @@ Se `API_SECRET` ficar de fora, a SDK usa autenticação `X-Api-Key` com a `API_K
 `packageName` do app. Com as duas, usa o modelo legado (`platform_api_key` +
 assinatura SHA1 da secret).
 
-> ### ⚠️ Flutter, React Native e híbridos: a chave no manifest **não é opcional**
+> ### Flutter, React Native e híbridos: credencial no processo aberto pelo push
 >
-> Se o seu app inicializa a SDK por código — `Dito.init(context, apiKey, apiSecret)`,
-> que é o que os plugins de Flutter e React Native fazem — **você ainda precisa da
-> `br.com.dito.API_KEY` no `AndroidManifest.xml`.** Não é redundância; são dois
-> processos diferentes.
+> Quando o app está encerrado e um push chega ou é tocado, a SDK sobe num **processo
+> novo**, onde o Dart/JS que chamaria `Dito.init(...)` ainda não rodou. Nesse processo a
+> SDK procura a credencial nesta ordem:
 >
-> Quando o app está encerrado e o utilizador toca numa notificação, a
-> `NotificationOpenedActivity` sobe num **processo novo**, onde o Dart/JS que chamaria
-> `Dito.init(...)` ainda não correu. Ela então chama a variante que lê o manifest, e
-> sem a chave essa chamada lança. O efeito é enganoso:
+> 1. `br.com.dito.API_KEY` (e `API_SECRET`) do manifest;
+> 2. a chave móvel do último `Dito.init(context, apiKey)` feito por código **sem**
+>    `apiSecret` (modo `X-Api-Key`), que a SDK grava a partir da 3.10.0;
+> 3. sem nenhuma das duas, não inicializa: o app abre normalmente, mas a entrega e o
+>    clique não são registrados.
 >
-> | Toque | Sem a chave no manifest |
+> O passo 2 só existe no modo chave móvel. No modo legado (`apiKey` + `apiSecret` em
+> código), nada que autentique vai para o disco: a credencial fica só em memória e, com o
+> app fechado, a SDK só inicializa com a chave no manifest.
+>
+> Por isso, no modo chave móvel, a chave no manifest não é obrigatória para quem
+> inicializa por código, com uma ressalva: a chave gravada só existe depois que o app rodou
+> o `init` por código pelo menos uma vez nesta instalação, e deixa de existir depois de um
+> [`Dito.clearStoredCredential`](#clearstoredcredential). Se o manifest tiver chave, ela
+> vence a gravada; não declare no manifest uma chave diferente da usada no código.
+>
+> | Toque | Sem credencial no manifest nem gravada |
 > | --- | --- |
-> | **num botão** de acção | funciona — o broadcast não passa pelo tracker |
-> | **no corpo** da notificação | o clique não é registado |
+> | **num botão** de ação | o app abre; o clique não é registrado |
+> | **no corpo** da notificação | o app abre; o clique não é registrado |
 >
-> Quem testa só o botão conclui que está tudo bem. Confirme no **manifest mesclado**,
-> não no fonte — um `android:value="${DITO_API_KEY}"` cujo placeholder não resolve
+> Se usar a chave no manifest, confirme no **manifest mesclado**, não no fonte: um `android:value="${DITO_API_KEY}"` cujo placeholder não resolve
 > chega como string vazia, e a SDK trata vazio igual a ausente:
 >
 > ```bash
@@ -156,7 +165,7 @@ fun init(context: Context?, options: Options?)
 **Retorno**: Nenhum
 
 **Possíveis Erros**:
-- `RuntimeException`: Lançado se `API_KEY` ou `API_SECRET` não estiverem configurados no `AndroidManifest.xml`
+- `RuntimeException`: Lançado se `API_KEY` não estiver configurada no `AndroidManifest.xml` e não houver chave móvel gravada por um `init` em código anterior. Sem `API_SECRET`, a SDK usa a chave móvel (`X-Api-Key`)
 
 **Exemplo**:
 ```kotlin
@@ -173,8 +182,71 @@ class MyApplication : Application() {
 ```
 
 **Notas**:
-- Deve ser chamado apenas uma vez durante o ciclo de vida da aplicação
-- As credenciais devem estar configuradas no `AndroidManifest.xml`
+- Pode ser chamado de novo. Com a mesma credencial e as mesmas opções, o Tracker em uso é mantido, sem perder o que está em andamento, e a fila offline é enviada de novo. Com outra credencial, outro `retry` ou `debug`, ou com `httpClientBuilder` nas opções, o Tracker é trocado. Com a mesma credencial, `options` nulo mantém as opções em uso; com outra credencial, o Tracker novo nasce com as opções padrão
+- Esta forma lê as credenciais do `AndroidManifest.xml`; para passar a credencial em código, use a forma abaixo
+
+### init com credencial em código
+
+**Descrição**: Inicializa a SDK com a credencial passada em código, sem `meta-data` no manifesto. É a forma usada pelas bridges (React Native, Flutter) e por apps que trocam de marca em tempo de execução.
+
+A partir da 3.10.0, no modo chave móvel (sem `apiSecret`), a chave fica gravada no aparelho para o processo aberto por um push com o app fechado, quando o manifest não traz `br.com.dito.API_KEY`. Ela fica sem criptografia de propósito: é pública, a mesma que vai no APK de quem usa o manifest. No modo legado (`apiKey` + `apiSecret`), nada que autentique vai para o disco: a credencial fica só em memória, e o aparelho guarda só uma impressão digital da secret (SHA1 do hash), que serve para reconhecer a troca de marca e não autentica. Nesse modo, com o app fechado, o push só inicializa a SDK com a chave no manifest.
+
+A chave gravada fica nas SharedPreferences `br.com.dito.ditosdk.credential`. Para tirá-la do backup do Android, exclua o arquivo `br.com.dito.ditosdk.credential.xml` (domínio `sharedpref`) nas regras de backup do app: `android:dataExtractionRules` a partir do Android 12 (em `cloud-backup` e `device-transfer`) e `android:fullBackupContent` antes. O exemplo completo está no [MIGRATION.md](MIGRATION.md#fila-offline-e-identify-separados-por-chave).
+
+**Assinatura**:
+```kotlin
+fun init(context: Context?, apiKey: String, apiSecret: String = "", options: Options? = null)
+```
+
+**Parâmetros**:
+| Nome | Tipo | Obrigatório | Descrição |
+|------|------|-------------|-----------|
+| context | Context? | Sim | Contexto da aplicação |
+| apiKey | String | Sim | Chave da plataforma ou, sem `apiSecret`, a chave móvel (`X-Api-Key`) |
+| apiSecret | String | Não | Secret do modelo antigo; vazio ou omitido usa a chave móvel com o `packageName` do app |
+| options | Options? | Não | Opções de configuração (retry, debug) |
+
+**Exemplo**:
+```kotlin
+Dito.init(this, apiKey = "your-mobile-key", options = Options(retry = 5))
+```
+
+**Possíveis Erros**:
+- `RuntimeException`: Lançado se `apiKey` vier vazia (a credencial gravada antes não é apagada) ou se `context` for null
+
+**Notas**:
+- Chamar de novo com a mesma credencial e as mesmas opções mantém o Tracker em uso e a fila; com outra credencial ou outras opções, o Tracker é trocado (mesma regra da forma acima)
+- Um `init` em código com credencial diferente da gravada é uma troca de marca: a SDK fecha o Tracker em uso, o que cancela um envio que ainda não terminou, e esquece o usuário e o token confirmados. O usuário identificado com a credencial anterior não é carregado, e até o próximo `identify` os eventos saem anônimos. A troca só da chave do manifest não passa por esse esquecimento
+- A SDK não descadastra o token da marca anterior. Só quando a marca muda (não no [`logout`](#logout) nem na troca de usuário da mesma marca), o app segue esta ordem: compara a chave nova com a anterior, que ele próprio guarda no aparelho; se mudou, chama [`unregisterDevice`](#unregisterdevice) com a chave anterior ainda ativa e **espera o callback**; chama este `init` com a chave nova e depois `identify`; chama [`registerDevice`](#registerdevice) de novo. O `unregisterDevice` apaga o último token guardado, então o `identify` na marca nova não o reenvia sozinho. Detalhes no [MIGRATION.md](MIGRATION.md#limite-troca-de-marca-no-mesmo-aparelho)
+- Migrar de `API_KEY` + `API_SECRET` para a chave móvel também conta como troca de marca (ver o [MIGRATION.md](MIGRATION.md#fila-offline-e-identify-separados-por-chave))
+- Evento e clique que ficam na fila guardam a credencial com que entraram nela. Depois de um `init` com outra credencial, os de uma credencial de chave móvel que já têm usuário (evento anônimo, evento com identify aceito, clique com o usuário do push) saem com a credencial deles. Ficam na fila, sem gastar tentativa, o evento de usuário ainda sem identify aceito e tudo de uma credencial do modo legado, que não tem como autenticar a partir do disco: saem quando um `init` volta a usar aquela credencial, ou são descartados 30 dias depois de entrar na fila (o clique, 30 dias depois do clique). O identify pendente da credencial anterior espera ela voltar, e aí sai antes dos eventos, ou é substituído pelo próximo `identify`
+
+---
+
+### clearStoredCredential
+
+**Descrição**: Apaga a credencial que o `init` em código gravou no aparelho e esquece o usuário e o token confirmados: o próximo `identify` sai de novo e reenvia o último token que a SDK guardou, se ainda houver um (depois de um `unregisterDevice`, não há). Quem cadastra o token é o `identify` ou o [`registerDevice`](#registerdevice), não o `init`. Disponível a partir da 3.10.0.
+
+**Assinatura**:
+```kotlin
+fun clearStoredCredential(context: Context)
+```
+
+**Parâmetros**:
+| Nome | Tipo | Obrigatório | Descrição |
+|------|------|-------------|-----------|
+| context | Context | Sim | Contexto da aplicação |
+
+**Retorno**: Nenhum
+
+**Exemplo**:
+```kotlin
+Dito.clearStoredCredential(applicationContext)
+```
+
+**Notas**:
+- A SDK já inicializada continua com a credencial em uso. O que muda é o push com o app fechado: sem chave no manifest, ele deixa de inicializar a SDK, e a entrega e o clique desse push não são registrados
+- Não descadastra o token. Na troca de marca, chame [`unregisterDevice`](#unregisterdevice) com a chave anterior ainda ativa e espere o callback antes do `init` com a chave nova; depois, `identify` e [`registerDevice`](#registerdevice) de novo (ver o [MIGRATION.md](MIGRATION.md#limite-troca-de-marca-no-mesmo-aparelho))
 
 ---
 
@@ -188,7 +260,8 @@ fun identify(
     id: String,
     name: String? = null,
     email: String? = null,
-    customData: Map<String, Any>? = null
+    customData: Map<String, Any>? = null,
+    callback: ((DitoOperationStatus?, Throwable?) -> Unit)? = null
 )
 ```
 
@@ -199,6 +272,7 @@ fun identify(
 | name | String? | Não | Nome do usuário |
 | email | String? | Não | Email do usuário |
 | customData | Map<String, Any>? | Não | Dados customizados adicionais |
+| callback | ((DitoOperationStatus?, Throwable?) -> Unit)? | Não | Chamado depois do envio: `SENT` ou o erro |
 
 **Retorno**: Nenhum
 
@@ -218,9 +292,10 @@ Dito.identify(
 ```
 
 **Notas**:
-- O usuário deve ser identificado antes de rastrear eventos
+- Identifique o usuário antes de rastrear eventos: sem `identify`, o evento sai anônimo, ligado ao aparelho
 - Dados são sincronizados automaticamente em background
 - Suporta operações offline
+- Depois do `identify` aceito, o token registrado por `registerDevice` é reenviado para o usuário quando ainda não foi confirmado para ele
 
 ---
 
@@ -249,7 +324,8 @@ fun userDidLogout() {
 **Notas**:
 - Remove os dados locais salvos por `identify`
 - Remove a identidade local usada por `track`
-- Não remove a configuração da SDK, opções de notificação, inbox de notificações ou token remoto de push
+- Não remove a configuração da SDK, opções de notificação, inbox de notificações ou token remoto de push. Na troca de marca, chame [`unregisterDevice`](#unregisterdevice) com a chave anterior ainda ativa e espere o callback antes do `init` com a chave nova
+- Esquece o token confirmado: o próximo `identify` reenvia o token
 
 ---
 
@@ -261,7 +337,8 @@ fun userDidLogout() {
 ```kotlin
 fun track(
     action: String,
-    data: Map<String, Any>? = null
+    data: Map<String, Any>? = null,
+    callback: ((DitoOperationStatus?, Throwable?) -> Unit)? = null
 )
 ```
 
@@ -270,6 +347,7 @@ fun track(
 |------|------|-------------|-----------|
 | action | String | Sim | Nome da ação do evento |
 | data | Map<String, Any>? | Não | Dados adicionais do evento |
+| callback | ((DitoOperationStatus?, Throwable?) -> Unit)? | Não | Chamado depois do envio: `SENT`, ou `SAVED_LOCALLY` quando o evento ficou na fila offline |
 
 **Retorno**: Nenhum
 
@@ -288,7 +366,7 @@ Dito.track(
 ```
 
 **Notas**:
-- O usuário deve ser identificado antes de rastrear eventos
+- Identifique o usuário antes de rastrear eventos: sem `identify`, o evento sai anônimo, ligado ao aparelho
 - Dados são sincronizados automaticamente em background
 - Suporta operações offline
 
@@ -300,17 +378,18 @@ Dito.track(
 
 **Assinatura**:
 ```kotlin
-fun registerDevice(token: String?)
+fun registerDevice(token: String?, callback: ((DitoOperationStatus?, Throwable?) -> Unit)? = null)
 ```
 
 **Parâmetros**:
 | Nome | Tipo | Obrigatório | Descrição |
 |------|------|-------------|-----------|
 | token | String? | Sim | Token FCM do dispositivo |
+| callback | ((DitoOperationStatus?, Throwable?) -> Unit)? | Não | Chamado depois do envio: `SENT` ou o erro |
 
 **Retorno**: Nenhum
 
-**Possíveis Erros**: Nenhum (método retorna silenciosamente se token for null ou vazio)
+**Possíveis Erros**: Nenhum. Se o token for null ou vazio, o método retorna sem enviar e **sem chamar o callback**; quem espera o callback deve tratar esse caso antes
 
 **Exemplo**:
 ```kotlin
@@ -328,7 +407,9 @@ FirebaseMessaging.getInstance().token.addOnCompleteListener { task ->
 **Notas**:
 - Deve ser chamado após obter o token FCM do Firebase
 - O token deve ser atualizado sempre que o Firebase gerar um novo token
-- Se o token for null ou vazio, o método retorna silenciosamente
+- Se o token for null ou vazio, o método retorna sem enviar e sem chamar o callback
+- Token já confirmado para o mesmo usuário sai como ping, sem novo cadastro: reabrir o app não gera outro `assinou-mobile-push` no perfil. Token novo, outro usuário ou login depois do `logout` saem como cadastro
+- Se o cadastro falhar com o identify do usuário já aceito, o token sai de novo nas passadas da fila offline, inclusive quando a rede volta, sem precisar de novo login
 
 ---
 
@@ -338,29 +419,34 @@ FirebaseMessaging.getInstance().token.addOnCompleteListener { task ->
 
 **Assinatura**:
 ```kotlin
-fun unregisterDevice(token: String?)
+fun unregisterDevice(token: String?, callback: ((DitoOperationStatus?, Throwable?) -> Unit)? = null)
 ```
 
 **Parâmetros**:
 | Nome | Tipo | Obrigatório | Descrição |
 |------|------|-------------|-----------|
 | token | String? | Sim | Token FCM do dispositivo a ser removido |
+| callback | ((DitoOperationStatus?, Throwable?) -> Unit)? | Não | Chamado depois do envio: `SENT` ou o erro, sem reenvio |
 
 **Retorno**: Nenhum
 
-**Possíveis Erros**: Nenhum (método retorna silenciosamente se token for null ou vazio)
+**Possíveis Erros**: Nenhum. Se o token for null ou vazio, o método retorna sem enviar e **sem chamar o callback**; quem espera o callback deve tratar esse caso antes
 
 **Exemplo**:
 ```kotlin
-val token = FirebaseMessaging.getInstance().token.result
-if (token != null) {
-    Dito.unregisterDevice(token)
+FirebaseMessaging.getInstance().token.addOnSuccessListener { token ->
+    if (!token.isNullOrEmpty()) {
+        Dito.unregisterDevice(token) { _, error ->
+            if (error != null) Log.e("Dito", "unregister falhou", error)
+        }
+    }
 }
 ```
 
 **Notas**:
-- Use este método quando o usuário fizer logout ou desabilitar notificações
-- Se o token for null ou vazio, o método retorna silenciosamente
+- Use este método quando o app não deve mais receber push naquele aparelho (por exemplo, o usuário desabilitou notificações ou o app decide descadastrar no logout). Na troca de marca, ele é obrigatório (ver a ordem em [init com credencial em código](#init-com-credencial-em-código))
+- Se o token for null ou vazio, o método retorna sem enviar e sem chamar o callback
+- Na troca de marca, chame com a chave anterior ainda ativa e espere o callback antes do `init` com a chave nova, que fecha a SDK em uso e cancela um envio que ainda não terminou. Se o callback vier com erro, o descadastro não é reenviado. Depois do `init`, chame `identify` e [`registerDevice`](#registerdevice) de novo: este método apaga o último token guardado, e o `identify` não o reenvia sozinho. O `logout` não descadastra o token (ver o [MIGRATION.md](MIGRATION.md#limite-troca-de-marca-no-mesmo-aparelho))
 
 ---
 
@@ -621,6 +707,7 @@ O Intent carrega o toque completo, não só o deeplink:
 | `Dito.parseNotificationActions(userInfo)` | Decodifica `actions` do data map |
 | `Dito.parseNotificationCustomData(userInfo)` | Decodifica `custom_data` do data map |
 | `NotificationResult.actionId` / `.actionLabel` / `.customData` | Contexto do clique |
+| `NotificationResult.userId` / `.logId` / `.notificationName` | `user_id`, `log_id` e `notification_name` do push clicado; vazios quando o push não traz (a partir da 3.10.0) |
 | `Dito.DITO_ACTION_ID` / `.DITO_ACTION_LABEL` / `.DITO_CUSTOM_DATA` | Extras do Intent que abre o app |
 | `DitoNotificationInfo.image` / `.customData` | Campos ricos persistidos na inbox |
 
@@ -646,6 +733,27 @@ Se você precisa integrar com **OneSignal, Braze, ou outros SDKs de notificaçã
 📖 **[Integração com Múltiplos Serviços de Notificação](docs/MULTIPLE_NOTIFICATION_SERVICES.md)**
 
 O Android permite apenas UM `FirebaseMessagingService` por app. O guia acima mostra como criar um serviço delegador que funciona com múltiplos SDKs simultaneamente.
+
+### Push com o app aberto sem interromper (`silent`)
+
+`DitoNotificationHandler.handleNotification(remoteMessage, silent = true)` exibe a
+notificação só na central, sem som, vibração nem heads-up. Serve ao app que não quer
+interromper quem está com ele aberto; o padrão é `silent = false`, que exibe como sempre:
+
+```kotlin
+private val ditoHandler by lazy { DitoNotificationHandler(applicationContext) }
+
+override fun onMessageReceived(remoteMessage: RemoteMessage) {
+    if (ditoHandler.canHandle(remoteMessage)) {
+        ditoHandler.handleNotification(remoteMessage, silent = appEmPrimeiroPlano())
+        return
+    }
+    super.onMessageReceived(remoteMessage)
+}
+```
+
+O `appEmPrimeiroPlano()` é do app: a SDK não sabe se o app está aberto. O `canHandle` só
+aceita `channel` exatamente igual a `"DITO"`.
 
 ### Customização de Notificações com `DitoNotificationOptions` (recomendado)
 
@@ -729,11 +837,11 @@ class MyFirebaseMessagingService : FirebaseMessagingService() {
 
 ### Erros de Inicialização
 
-**Erro**: `RuntimeException: É preciso configurar API_KEY e API_SECRET no AndroidManifest.`
+**Erro**: `RuntimeException: É preciso configurar API_KEY no AndroidManifest.`
 
-**Causa**: Credenciais não configuradas no `AndroidManifest.xml`.
+**Causa**: `Dito.init(context, options)` sem `br.com.dito.API_KEY` no `AndroidManifest.xml` e sem chave móvel gravada por um `init` em código anterior.
 
-**Solução**: Adicione as credenciais no `AndroidManifest.xml`:
+**Solução**: Adicione as credenciais no `AndroidManifest.xml` (a `API_SECRET` só no modo legado) ou inicialize com a credencial em código:
 
 ```xml
 <meta-data
@@ -749,7 +857,7 @@ class MyFirebaseMessagingService : FirebaseMessagingService() {
 **Erro: Eventos não aparecem no painel Dito**
 
 **Checklist**:
-1. ✅ `API_KEY` e `API_SECRET` corretos no AndroidManifest.xml
+1. ✅ `API_KEY` (e `API_SECRET`, no modo legado) corretos no AndroidManifest.xml ou no `Dito.init` em código
 2. ✅ SDK inicializado (`Dito.init()`) antes de usar outros métodos
 3. ✅ Usuário identificado ANTES de rastrear: `Dito.identify(id, name, email, customData)`
 4. ✅ Conexão com internet (ou aguardar sincronização offline)
@@ -804,12 +912,13 @@ Se você não configurar um ícone customizado, o SDK usará o ícone do aplicat
 6. ✅ O payload traz `channel=DITO` — sem essa chave a SDK ignora a mensagem em
    silêncio (`DitoNotificationHandler.canHandle`)
 
-**O clique não é registado quando o app está encerrado**
+**O clique não é registrado quando o app está encerrado**
 
-Se o app inicializa por código (Flutter, React Native), confirme a
-`br.com.dito.API_KEY` no manifest mesclado. Ver o aviso em
-[Configure o AndroidManifest.xml](#1-configure-o-androidmanifestxml). Sintoma
-característico: o toque no **botão** funciona e o toque no **corpo** não.
+Se o app inicializa por código (Flutter, React Native) no modo chave móvel, confirme que
+ele rodou o `Dito.init(context, apiKey)` pelo menos uma vez desde a instalação e não
+chamou `Dito.clearStoredCredential` depois, ou declare a `br.com.dito.API_KEY` no manifest
+mesclado. No modo legado (`apiKey` + `apiSecret` em código), só a chave no manifest
+resolve. Ver o aviso em [Configure o AndroidManifest.xml](#1-configure-o-androidmanifestxml).
 
 ### Inspecionar o payload que chegou
 
@@ -828,7 +937,7 @@ quando algo falha. O formato é `key=value` com `data={...}` — **não** é JSO
 `DITO_PUSH_DISPLAY` é o que separa "processei o payload" de "consegui desenhar":
 traz `image_downloaded`, `actions_count`, os labels de cada botão e o `custom_data`.
 
-A evidência **autoritativa** do que a SDK construiu é o registo do
+A evidência **autoritativa** do que a SDK construiu é o registro do
 `NotificationManager`, não a árvore de UI:
 
 ```bash
@@ -847,7 +956,7 @@ porque o sistema redimensiona.
 > channel-sender a envia **dentro do payload do push**.
 >
 > Campo que chegou **vazio** continua visível: "esta chave veio vazia" é normalmente o
-> sinal que se está a procurar.
+> sinal que se está procurando.
 
 ## 💡 Exemplos Completos
 
