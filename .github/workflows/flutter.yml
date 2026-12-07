@@ -5,6 +5,7 @@ on:
     paths:
       - 'flutter/**'
       - 'scripts/flutter-ci-app.sh'
+      - 'scripts/check-version-pins.sh'
       - '.github/workflows/flutter.yml'
 
 # Versão fixa para build reproduzível: `channel: stable` sozinho faz o CI seguir o
@@ -53,7 +54,7 @@ jobs:
           BASE_REF="HEAD~1"
         fi
 
-        CHANGED_FILES=$(git diff --name-only "$BASE_REF".."$HEAD_REF" | grep -E "^(flutter/|scripts/flutter-ci-app\.sh$|\.github/workflows/flutter\.yml$)" || true)
+        CHANGED_FILES=$(git diff --name-only "$BASE_REF".."$HEAD_REF" | grep -E "^(flutter/|scripts/flutter-ci-app\.sh$|scripts/check-version-pins\.sh$|\.github/workflows/flutter\.yml$)" || true)
 
         if [ -z "$CHANGED_FILES" ]; then
           echo "has_changes=false" >> $GITHUB_OUTPUT
@@ -66,10 +67,10 @@ jobs:
         # ProGuard no Android; Swift (inclui o Package.swift), Objective-C, podspec, plist e
         # manifesto de privacidade no iOS.
         CODE_CHANGES=$(echo "$CHANGED_FILES" \
-          | grep -vE "(test/|.*_test\.dart$|\.github/workflows/flutter\.yml$|scripts/flutter-ci-app\.sh$)" \
+          | grep -vE "(test/|.*_test\.dart$|\.github/workflows/flutter\.yml$|scripts/flutter-ci-app\.sh$|scripts/check-version-pins\.sh$)" \
           | grep -E "\.(dart|yaml|yml|json|gradle|kts|kt|java|pro|xml|properties|swift|h|m|mm|podspec|plist|xcprivacy)$" || true)
 
-        if [ -n "$CODE_CHANGES" ] || echo "$CHANGED_FILES" | grep -qE "(\.github/workflows/flutter\.yml|scripts/flutter-ci-app\.sh)$"; then
+        if [ -n "$CODE_CHANGES" ] || echo "$CHANGED_FILES" | grep -qE "(\.github/workflows/flutter\.yml|scripts/flutter-ci-app\.sh|scripts/check-version-pins\.sh)$"; then
           echo "has_changes=true" >> $GITHUB_OUTPUT
         else
           echo "has_changes=false" >> $GITHUB_OUTPUT
@@ -200,13 +201,15 @@ jobs:
           - flutter: '3.38.10'
             label: 'CocoaPods'
             spm: false
-          # Entram com a NOT-5672 (Package.swift no plugin):
-          # - flutter: '3.38.10'
-          #   label: 'SPM'
-          #   spm: true
-          # - flutter: '3.50.1'
-          #   label: 'SPM'
-          #   spm: true
+          # SPM: o plugin entra pelo dito_sdk/Package.swift. O script confere que nenhum
+          # pod do Firebase entrou e que o sdk-mobile resolveu numa versão com o envio sem
+          # login.
+          - flutter: '3.38.10'
+            label: 'SPM'
+            spm: true
+          - flutter: '3.50.1'
+            label: 'SPM'
+            spm: true
 
     steps:
     - uses: actions/checkout@v4
