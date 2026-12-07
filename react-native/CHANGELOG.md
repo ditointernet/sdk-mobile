@@ -1,3 +1,7 @@
+### Outros
+
+- chore(release): android 3.10.1 (bc6975a)
+
 ### Funcionalidades
 
 - feat(react-native): initialize so com a chave movel tambem no ios (NOT-5648) (b7025f8)
