@@ -40,12 +40,13 @@ class DitoSdk {
    * Initializes the Dito SDK with the provided API credentials.
    *
    * This method must be called before using any other SDK methods.
-   * It configures the SDK with the provided apiKey and apiSecret.
+   * Com apiSecret, configura a SDK com o par legado apiKey e apiSecret.
+   * Sem apiSecret, apiKey vai como chave móvel (X-Api-Key) junto com o bundle id do app.
    *
    * @param options - Configuration options
-   * @param options.apiKey - API key provided by Dito (required)
-   * @param options.apiSecret - API secret provided by Dito (required)
-   * @throws {DitoError} Throws error with code INVALID_PARAMETERS if apiKey or apiSecret are null or empty
+   * @param options.apiKey - API key fornecida pela Dito, ou a chave móvel quando apiSecret é omitido (obrigatório)
+   * @param options.apiSecret - API secret fornecido pela Dito (opcional; omita para usar a chave móvel)
+   * @throws {DitoError} Erro com código INVALID_PARAMETERS se apiKey for null ou vazio, ou se apiSecret for informado vazio
    * @throws {DitoError} Throws error with code INITIALIZATION_FAILED or INVALID_CREDENTIALS if SDK fails to initialize
    *
    * @example
@@ -63,13 +64,13 @@ class DitoSdk {
    */
   static async initialize(options: {
     apiKey: string;
-    apiSecret: string;
+    apiSecret?: string;
   }): Promise<void> {
     validateApiKey(options.apiKey);
-    validateApiSecret(options.apiSecret);
+    if (options.apiSecret !== undefined) validateApiSecret(options.apiSecret);
 
     try {
-      await DitoSdkModule.initialize(options.apiKey, options.apiSecret);
+      await DitoSdkModule.initialize(options.apiKey, options.apiSecret ?? '');
       this._isInitialized = true;
     } catch (error: any) {
       const mappedError = mapNativeError(error);

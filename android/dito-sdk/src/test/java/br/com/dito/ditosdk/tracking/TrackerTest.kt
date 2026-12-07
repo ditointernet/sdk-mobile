@@ -22,10 +22,16 @@ import io.mockk.slot
 import io.mockk.spyk
 import io.mockk.verify
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceUntilIdle
+import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.cancel
 import mobileingest.v1.Api
 import org.junit.After
@@ -132,6 +138,64 @@ class TrackerTest {
 
         advanceUntilIdle()
         coVerify { mockClient.activity(any()) }
+    }
+
+    @Test
+    fun `registerToken of a token already confirmed for the user should go as ping`() = testScope.runTest {
+        val requests = anonymousDevice()
+        tracker.id = "user123"
+        tracker.registerToken("token123")
+        advanceUntilIdle()
+
+        tracker.registerToken("token123")
+
+        advanceUntilIdle()
+        assertThat(requests.map { it.activitiesList.single() }.map { it.hasTokenRegister() to it.hasTokenPing() })
+            .containsExactly(true to false, false to true).inOrder()
+        assertThat(requests.last().activitiesList.single().tokenPing.token).isEqualTo("token123")
+    }
+
+    @Test
+    fun `registerToken of a new token should still go as register`() = testScope.runTest {
+        val requests = anonymousDevice()
+        tracker.id = "user123"
+        tracker.registerToken("token123")
+        advanceUntilIdle()
+
+        tracker.registerToken("token456")
+
+        advanceUntilIdle()
+        assertThat(requests.last().activitiesList.single().tokenRegister.token).isEqualTo("token456")
+    }
+
+    @Test
+    fun `registerToken of the same token for another user should go as register`() = testScope.runTest {
+        val requests = anonymousDevice()
+        tracker.id = "user123"
+        tracker.registerToken("token123")
+        advanceUntilIdle()
+        tracker.id = "u2"
+
+        tracker.registerToken("token123")
+
+        advanceUntilIdle()
+        assertThat(requests.last().userId).isEqualTo("u2")
+        assertThat(requests.last().activitiesList.single().hasTokenRegister()).isTrue()
+    }
+
+    @Test
+    fun `registerToken that failed should go as register again`() = testScope.runTest {
+        val requests = anonymousDevice()
+        tracker.id = "user123"
+        coEvery { mockClient.activity(any()) } throws Exception("Network error")
+        tracker.registerToken("token123")
+        advanceUntilIdle()
+        coEvery { mockClient.activity(capture(requests)) } returns Api.Response.getDefaultInstance()
+
+        tracker.registerToken("token123")
+
+        advanceUntilIdle()
+        assertThat(requests.last().activitiesList.single().hasTokenRegister()).isTrue()
     }
 
     @Test
@@ -253,6 +317,29 @@ class TrackerTest {
         assertThat(requests.single { r -> r.activitiesList.any { it.hasTrack() } }.userId).isEqualTo("u1")
         assertThat(requests.single { r -> r.activitiesList.any { it.hasTokenRegister() } }.userId).isEqualTo("u1")
         assertThat(requests.none { it.userId.isEmpty() }).isTrue()
+    }
+
+    @Test
+    fun `register in flight when the tracker closes should not confirm the token`() = testScope.runTest {
+        val gate = CompletableDeferred<Unit>()
+        coEvery { mockClient.activity(any()) } coAnswers {
+            withContext(NonCancellable) { gate.await() }
+            Api.Response.getDefaultInstance()
+        }
+        val closing = Tracker(
+            trackerOffline, mockClient, ActivityMapper(context), AnonymousState(context),
+            scope = CoroutineScope(StandardTestDispatcher(testScheduler) + SupervisorJob()),
+        )
+        closing.id = "user123"
+        closing.registerToken("token123")
+        runCurrent()
+
+        closing.close()
+        gate.complete(Unit)
+
+        advanceUntilIdle()
+        assertThat(AnonymousState(context).confirmedUserId).isNull()
+        assertThat(AnonymousState(context).confirmedToken).isNull()
     }
 
     @Test

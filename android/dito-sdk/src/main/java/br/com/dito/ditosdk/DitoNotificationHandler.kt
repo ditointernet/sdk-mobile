@@ -38,7 +38,7 @@ internal object DitoNotificationHandler {
     fun handleClick(
         userInfo: Map<String, String>,
         callback: ((String) -> Unit)?,
-        tracker: Tracker,
+        tracker: Tracker?,
     ): NotificationResult {
         val notificationId = userInfo["notification"]
         val reference = userInfo["reference"]
@@ -46,7 +46,7 @@ internal object DitoNotificationHandler {
         val userId = userInfo["user_id"] ?: ""
         val clickData = extractClickData(userInfo)
         if (notificationId != null && reference != null) {
-            tracker.notificationClick(
+            tracker?.notificationClick(
                 notificationId,
                 reference,
                 userId,
@@ -63,6 +63,9 @@ internal object DitoNotificationHandler {
             actionId = userInfo[ACTION_ID_KEY].orEmpty(),
             actionLabel = userInfo[ACTION_LABEL_KEY].orEmpty(),
             customData = DitoRichPushParser.parseCustomData(userInfo["custom_data"]),
+            userId = userId,
+            logId = userInfo["log_id"].orEmpty(),
+            notificationName = userInfo["notification_name"].orEmpty(),
         )
     }
 }
