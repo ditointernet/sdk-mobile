@@ -34,9 +34,10 @@ commits="$(git log "${last_tag}..HEAD" --format='%H' -- "$project_dir")"
 [ -n "$commits" ] || exit 0
 
 while read -r commit; do
-  # Merges aparecem no git log -- <dir> quando diferem de todos os pais; vale o diff contra o primeiro.
-  files="$(git -c core.quotePath=false diff-tree -r --no-commit-id --name-only --root -m --first-parent "$commit" -- "$project_dir")"
+  # Em merge, só conta o que difere de todos os pais.
+  files="$(git -c core.quotePath=false diff-tree -r --no-commit-id --name-only --root --cc "$commit" -- "$project_dir")"
   while IFS= read -r file; do
+    [ -n "$file" ] || continue
     if is_releasable "$file"; then
       echo "$commit"
       break

@@ -112,7 +112,7 @@ check "ios: feat só docs + fix = patch" "patch" "$(analyze ios)"
 expected_notes="$(printf '### Correções\n\n- fix(ios): corrige crash (%s)' "$fix_hash")"
 check "ios: notas só com o fix" "$expected_notes" "$(notes ios)"
 
-# 7. merge: compara com o primeiro pai
+# 7. merge: só conta arquivo que difere de todos os pais
 new_scenario
 git checkout -q -b lateral
 commit "fix(android): no ramo" android/dito-sdk/src/main/C.kt
@@ -120,8 +120,7 @@ git checkout -q main
 commit "docs(android): readme na main" android/README.md
 git merge -q --no-ff -m "chore: merge lateral" lateral
 check "android: merge com código do ramo = patch" "patch" "$(analyze android)"
-expected_notes="$(printf '### Correções\n\n- fix(android): no ramo (%s)\n\n### Outros\n\n- chore: merge lateral (%s)' \
-  "$(git rev-parse --short lateral)" "$(git rev-parse --short HEAD)")"
+expected_notes="$(printf '### Correções\n\n- fix(android): no ramo (%s)' "$(git rev-parse --short lateral)")"
 check "android: notas sem o commit de docs" "$expected_notes" "$(notes android)"
 
 # 8. SDK sem tag: nada, exit 0
@@ -136,7 +135,47 @@ check "ios: teste com espaço no nome não gera versão" "" "$(analyze ios)"
 commit "fix(ios): com espaço" "ios/DitoSDK/My File.swift"
 check "ios: código com espaço no nome = patch" "patch" "$(analyze ios)"
 
-# 10. falha do git propaga (por último: corrompe o repo)
+# mescla $1 no branch atual resolvendo o conflito em $2
+merge_resolving() {
+  git merge -q "$1" >/dev/null 2>&1 || true
+  git rev-parse -q --verify MERGE_HEAD >/dev/null || { echo "FAIL - merge sem conflito: $1 em $2"; exit 1; }
+  echo "resolvido $3" >"$2"
+  git add -A
+  git commit -q -m "$3"
+}
+
+# 10. main mesclada num ramo com conflito só em .md, com o código já na tag
+new_scenario
+git checkout -q -b docs-ramo
+commit "docs(android): migração no ramo" android/MIGRATION.md
+git checkout -q main
+commit "fix(android): código" android/dito-sdk/src/main/F.kt android/MIGRATION.md
+new_scenario
+git checkout -q docs-ramo
+merge_resolving main android/MIGRATION.md "chore: merge main no ramo"
+git checkout -q main
+git merge -q --no-ff -m "chore: merge ramo de docs" docs-ramo
+check "android: merge com conflito só em .md não gera versão" "" "$(analyze android)"
+check "android: merge com conflito só em .md não gera notas" "" "$(notes android)"
+
+# 11. conflito resolvido em código conta, mesmo com os dois lados já na tag
+new_scenario
+git checkout -q -b codigo-ramo
+commit "chore(android): no ramo" android/dito-sdk/src/main/G.kt
+git checkout -q main
+commit "fix(android): na main" android/dito-sdk/src/main/G.kt
+git checkout -q -b liberado
+merge_resolving codigo-ramo android/dito-sdk/src/main/G.kt "chore: resolução já liberada"
+new_scenario
+git checkout -q main
+merge_resolving codigo-ramo android/dito-sdk/src/main/G.kt "chore: resolve conflito em código"
+resolve_hash="$(git rev-parse --short HEAD)"
+git merge -q -s ours -m "chore: traz a tag" liberado
+check "android: conflito resolvido em código = patch" "patch" "$(analyze android)"
+check "android: notas com o merge que resolveu o conflito" "1" \
+  "$(notes android | grep -cF -- "- chore: resolve conflito em código ($resolve_hash)")"
+
+# 12. falha do git propaga (por último: corrompe o repo)
 new_scenario
 commit "feat(android): antes" android/dito-sdk/src/main/D.kt
 commit "fix(android): depois" android/dito-sdk/src/main/E.kt
