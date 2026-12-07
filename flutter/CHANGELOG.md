@@ -1,5 +1,10 @@
 ### Outros
 
+- chore(release): android 3.10.1 (bc6975a)
+- Merge remote-tracking branch 'origin/main' into docs/NOT-5551-migracao-anonimo (830b8c2)
+
+### Outros
+
 - chore(release): android 3.10.0 (61ed641)
 - Merge pull request #48 from ditointernet/feat/NOT-5631-android-toque-no-corpo (2693c5e)
 - docs: comentarios das bridges dizem de onde saem log_id, notification_name e user_id (NOT-5634) (3430fea)
