@@ -71,7 +71,7 @@ class DitoNotificationActionReceiver : BroadcastReceiver() {
 
         try {
             if (!Dito.isInitialized()) {
-                Dito.init(context.applicationContext, null)
+                Dito.initInBackground(context.applicationContext)
             }
             Dito.notificationClick(
                 mapOf(
