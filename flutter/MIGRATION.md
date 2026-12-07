@@ -26,7 +26,7 @@ As SDKs nativas passaram a enviar `track`, `registerDeviceToken` e `unregisterDe
 
 | Plataforma | Onde vale |
 | --- | --- |
-| Android | Já vale: o plugin fixa a SDK nativa 3.9.0 |
+| Android | Já vale: o envio anônimo chegou na SDK nativa 3.9.0, e o plugin fixa a 3.10.0 desde o Flutter 3.4.4 |
 | iOS | **Ainda não vale.** O plugin resolve o `DitoSDK` pelo CocoaPods, que ficou somente leitura em 2026-12-02 na 3.7.0. A 3.8.0, com o envio anônimo, só existe no Swift Package Manager. No iOS, `track` e token continuam esperando o `identify` |
 
 Onde vale, o comportamento é o das SDKs nativas:
