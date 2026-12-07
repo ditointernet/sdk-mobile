@@ -62,6 +62,24 @@ Antes, `createdAt` era preenchido na criação do `Event`, e um `Event` reusado 
 
 Quem lia `event.createdAt` logo após criar o `Event` passa a ver `null`.
 
+## Envio sem login: aparelho anônimo (3.9.0)
+
+A partir da 3.9.0, a SDK não espera mais o `identify` para enviar `track`, `registerDevice` e `unregisterDevice`. Sem usuário identificado, eles saem na hora como **aparelho anônimo**: o request vai com `user_id` vazio e com o `device_id` do aparelho (`Settings.Secure.ANDROID_ID`), e a Dito cria uma ficha por aparelho com `user_id = sha1(lower(trim(device_id)))`. Push para essa ficha funciona como para um usuário identificado.
+
+Não é preciso mudar código. O que muda no comportamento:
+
+| Situação | Até a 3.8.0 | A partir da 3.9.0 |
+| --- | --- | --- |
+| `track` ou `registerDevice` antes do `identify` | Ficava na fila até o login | Sai na hora como anônimo. O primeiro envio anônimo leva um IDENTIFY anônimo, uma vez só, com `device_model` e `sdk_version` |
+| `identify` pendente ou em andamento | — | Nada sai como anônimo enquanto um `identify` estiver pendente: os eventos esperam e saem com o usuário |
+| Depois do `identify` | — | O último token registrado é reenviado com o usuário logado. A ficha anônima mantém o token |
+| Depois do `logout()` | — | Os eventos voltam a sair como anônimos, com o mesmo `user_id` do aparelho. O token não muda |
+| Evento anônimo que falhou por falta de rede | — | É reenviado como anônimo, mesmo que haja um login antes do reenvio |
+
+**Fila que já estava no aparelho:** os itens gravados por uma versão anterior não têm dono e **não** saem como anônimos. Eles continuam esperando o login e saem com o usuário logado. Se o usuário já estava identificado antes da atualização, saem com ele, sem novo login.
+
+**Limitação conhecida:** a SDK guarda um único `identify` pendente. Se um `identify(A)` falhar por falta de rede e o app fizer `logout()` e `identify(B)` antes de a rede voltar, o `identify` de A não é reenviado. Os eventos de A que já estavam na fila continuam saindo como A.
+
 ## Fila offline e identify separados por chave
 
 A partir da 3.10.0, a fila offline e o identify guardado passam a registrar com qual chave foram gravados (a do `AndroidManifest` ou a do `Dito.init` em código). Usar a mesma chave nos dois lugares continua funcionando como antes.
