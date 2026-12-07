@@ -141,11 +141,11 @@ jobs:
           - flutter: '3.50.1'
             label: 'AGP 9, builtInKotlin=false'
             built_in_kotlin: 'false'
-          # Entra com a NOT-5674 (kotlin-android condicional), que faz o plugin
-          # compilar no AGP 9 com o Kotlin embutido ligado.
-          # - flutter: '3.50.1'
-          #   label: 'AGP 9, builtInKotlin=true'
-          #   built_in_kotlin: 'true'
+          # Kotlin embutido ligado. Compila desde a NOT-5674 (kotlin-android só é aplicado
+          # com o embutido desligado).
+          - flutter: '3.50.1'
+            label: 'AGP 9, builtInKotlin=true'
+            built_in_kotlin: 'true'
 
     steps:
     - uses: actions/checkout@v4
@@ -158,13 +158,15 @@ jobs:
 
     # A versão do Flutter entra na chave porque cada template traz o próprio AGP e Gradle:
     # com uma chave só, a entrada AGP 8 e a AGP 9 da matriz brigariam pelo mesmo cache.
+    # O built_in_kotlin também, porque as duas entradas do 3.50.1 rodam juntas e uma não
+    # conseguiria salvar o cache com a mesma chave da outra.
     - name: Cache Gradle
       uses: actions/cache@v4
       with:
         path: |
           ~/.gradle/caches
           ~/.gradle/wrapper
-        key: gradle-${{ runner.os }}-${{ matrix.flutter }}-${{ hashFiles('flutter/android/build.gradle') }}
+        key: gradle-${{ runner.os }}-${{ matrix.flutter }}-${{ matrix.built_in_kotlin }}-${{ hashFiles('flutter/android/build.gradle') }}
         restore-keys: |
           gradle-${{ runner.os }}-${{ matrix.flutter }}-
 
