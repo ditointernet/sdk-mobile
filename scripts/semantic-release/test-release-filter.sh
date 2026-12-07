@@ -112,7 +112,7 @@ check "ios: feat só docs + fix = patch" "patch" "$(analyze ios)"
 expected_notes="$(printf '### Correções\n\n- fix(ios): corrige crash (%s)' "$fix_hash")"
 check "ios: notas só com o fix" "$expected_notes" "$(notes ios)"
 
-# 7. merge: só conta a resolução de conflito
+# 7. merge: só conta arquivo que difere de todos os pais
 new_scenario
 git checkout -q -b lateral
 commit "fix(android): no ramo" android/dito-sdk/src/main/C.kt
@@ -158,18 +158,19 @@ git merge -q --no-ff -m "chore: merge ramo de docs" docs-ramo
 check "android: merge com conflito só em .md não gera versão" "" "$(analyze android)"
 check "android: merge com conflito só em .md não gera notas" "" "$(notes android)"
 
-# 11. conflito resolvido em código conta
+# 11. conflito resolvido em código conta, mesmo com os dois lados já na tag
 new_scenario
 git checkout -q -b codigo-ramo
 commit "chore(android): no ramo" android/dito-sdk/src/main/G.kt
 git checkout -q main
 commit "fix(android): na main" android/dito-sdk/src/main/G.kt
+git checkout -q -b liberado
+merge_resolving codigo-ramo android/dito-sdk/src/main/G.kt "chore: resolução já liberada"
 new_scenario
-git checkout -q codigo-ramo
-merge_resolving main android/dito-sdk/src/main/G.kt "chore: resolve conflito em código"
-resolve_hash="$(git rev-parse --short HEAD)"
 git checkout -q main
-git merge -q --no-ff -m "chore: merge ramo de código" codigo-ramo
+merge_resolving codigo-ramo android/dito-sdk/src/main/G.kt "chore: resolve conflito em código"
+resolve_hash="$(git rev-parse --short HEAD)"
+git merge -q -s ours -m "chore: traz a tag" liberado
 check "android: conflito resolvido em código = patch" "patch" "$(analyze android)"
 check "android: notas com o merge que resolveu o conflito" "1" \
   "$(notes android | grep -cF -- "- chore: resolve conflito em código ($resolve_hash)")"
