@@ -472,7 +472,7 @@ Future<void> unregisterDevice() async {
 
 **Comportamento por plataforma**:
 - **Android**: o `Future` só completa depois que o descadastro é enviado. Se o envio falhar (por exemplo, sem internet), ele lança `PlatformException` com código `NETWORK_ERROR` e o descadastro **não** fica guardado para reenvio. Até a versão anterior do plugin, o `Future` completava na hora e a falha não chegava ao app: quem faz `await` sem `try/catch` passa a receber a exceção.
-- **iOS**: o `Future` ainda completa na hora, antes do envio. Sem internet, o SDK iOS guarda o descadastro e reenvia depois, sem erro para o app.
+- **iOS**: o `Future` só completa depois que o descadastro é enviado ou guardado offline. Sem internet, o SDK iOS guarda o descadastro, reenvia depois e não lança erro, então o `NETWORK_ERROR` não aparece no iOS. Até a versão anterior do plugin, o `Future` completava na hora, antes do envio.
 
 **Notas**:
 - Para trocar de marca (descadastrar o token numa chave e chamar `initialize` com outra), faça `await` no `unregisterDeviceToken` antes do `initialize`: o `initialize` seguinte cancela o envio que ainda estiver em andamento
