@@ -49,6 +49,11 @@ flutter pub get
 
 #### Android
 
+**Requisitos de build:** o plugin não fixa versão do Android Gradle Plugin (AGP) nem do Kotlin Gradle Plugin (KGP). Ele usa as do seu app.
+
+- **Kotlin Gradle Plugin 2.0+.** Com o KGP 1.9, o plugin não compila.
+- **AGP 8 ou 9** (testado com 8.11.1 e 9.3.1). No AGP 9, funciona com e sem o Kotlin embutido (`android.builtInKotlin=true` ou `false` no `gradle.properties`).
+
 Para tracking de notificações em background, é necessário adicionar as credenciais no `AndroidManifest.xml` do seu app:
 
 ```xml
