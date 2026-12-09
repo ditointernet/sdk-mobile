@@ -7,8 +7,16 @@ enum DebugStates {
 }
 
 let debugState: DebugStates = {
+  // Pelo SwiftPM o `GlobalState.plist` está no bundle de recursos do pacote (`Bundle.module`),
+  // não no do app. O podspec não inclui o arquivo, então pelo CocoaPods o comportamento
+  // continua o de antes.
+  #if SWIFT_PACKAGE
+  let bundle = Bundle.module
+  #else
+  let bundle = Bundle.main
+  #endif
   guard
-    let path = Bundle.main.path(
+    let path = bundle.path(
       forResource: "GlobalState",
       ofType: "plist"
     ),

@@ -5,7 +5,7 @@ import UIKit
 struct ActivityMapper {
     private let deviceOsVersion: String
     private let deviceModel: String
-    let sdkVersion = Bundle(for: Dito.self).infoDictionary?["CFBundleShortVersionString"] as? String ?? ""
+    let sdkVersion = ditoSDKVersion
 
     init() {
         deviceOsVersion = UIDevice.current.systemVersion
@@ -230,7 +230,9 @@ struct ActivityMapper {
     private func buildAppInfo() -> Mobileingest_V1_AppInfo {
         var app = Mobileingest_V1_AppInfo()
         app.id = Dito.bundleId
-        app.version = Bundle(for: Dito.self).infoDictionary?["CFBundleShortVersionString"] as? String ?? ""
+        // Bundle.main: a versão do app integrador. `Bundle(for: Dito.self)` devolvia a do SDK
+        // pelo CocoaPods (framework próprio) e a do app pelo SwiftPM.
+        app.version = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? ""
         app.platform = "iOS"
         return app
     }

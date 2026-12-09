@@ -24,6 +24,7 @@ module.exports = {
           'ios/CHANGELOG.md',
           'DitoSDK.podspec',
           'DitoSDKNotificationService.podspec',
+          'ios/DitoSDK/Sources/DitoSDKVersion.swift',
         ],
         message: 'chore(release): ios ${nextRelease.version}\n\n${nextRelease.notes}',
       },
