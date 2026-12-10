@@ -233,11 +233,19 @@ class DitoSdk {
   ///
   /// Throws [PlatformException] with code [DitoError.notInitialized] if SDK is not initialized.
   /// Throws [PlatformException] with code [DitoError.invalidParameters] if [token] is null or empty.
+  /// The returned future completes only after the native SDK finishes. On Android it completes
+  /// after the request is sent, and throws [PlatformException] with code `NETWORK_ERROR` if it
+  /// fails (e.g. no internet). On iOS it completes after the request is sent or saved offline
+  /// for a later retry, and does not throw `NETWORK_ERROR`.
   ///
   /// Example:
   /// ```dart
   /// final ditoSdk = DitoSdk();
-  /// await ditoSdk.unregisterDeviceToken('fcm-device-token');
+  /// try {
+  ///   await ditoSdk.unregisterDeviceToken('fcm-device-token');
+  /// } on PlatformException catch (e) {
+  ///   // e.code == 'NETWORK_ERROR' when offline (Android)
+  /// }
   /// ```
   Future<void> unregisterDeviceToken(String token) async {
     _checkInitialized();

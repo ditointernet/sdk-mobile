@@ -1,18 +1,10 @@
+import org.jetbrains.kotlin.gradle.dsl.JvmTarget
+
 group = "br.com.dito.ditosdk"
 version = "1.0-SNAPSHOT"
 
-buildscript {
-    ext.kotlin_version = "2.2.20"
-    repositories {
-        google()
-        mavenCentral()
-    }
-
-    dependencies {
-        classpath("com.android.tools.build:gradle:8.11.1")
-        classpath("org.jetbrains.kotlin:kotlin-gradle-plugin:$kotlin_version")
-    }
-}
+// Sem `buildscript`: as versões do AGP e do Kotlin Gradle Plugin (KGP) vêm do app que
+// usa o plugin. Fixar aqui (era AGP 8.11.1 + KGP 2.2.20) brigava com o AGP 9 do app.
 
 // A bridge Flutter consome a SDK Android como artefato publicado, não como módulo do
 // repo, então recurso novo na SDK nativa só compila aqui depois de publicado. Isso
@@ -45,20 +37,31 @@ allprojects {
 }
 
 apply plugin: "com.android.library"
-apply plugin: "kotlin-android"
+
+// No AGP 9 o Kotlin vem embutido (`android.builtInKotlin`, padrão true) e aplicar o
+// kotlin-android de novo quebra o build. Só aplica no AGP 8 ou com o embutido desligado.
+//
+// Por que `pluginManager.apply` e não `apply plugin: "kotlin-android"`: o Flutter 3.44+
+// procura essa frase no texto deste arquivo (regex, sem olhar o `if`) e avisa que o plugin
+// "aplica KGP" mesmo com o Kotlin embutido ligado. Do 3.44 em diante, com o embutido
+// desligado, o próprio Flutter já aplica o kotlin-android nos plugins; o `if` abaixo é o
+// que mantém o Flutter 3.38–3.43 (AGP 8) compilando.
+// Guia: https://docs.flutter.dev/release/breaking-changes/migrate-to-built-in-kotlin/for-plugin-authors
+def agpMajor = com.android.Version.ANDROID_GRADLE_PLUGIN_VERSION.tokenize('.')[0].toInteger()
+def builtInKotlin = agpMajor >= 9 &&
+    (findProperty('android.builtInKotlin')?.toString() ?: 'true').toBoolean()
+if (!builtInKotlin) {
+    pluginManager.apply("org.jetbrains.kotlin.android")
+}
 
 android {
-    namespace = "br.com.dito.ditosdk"
+    namespace = "br.com.dito.ditosdk.flutter"
 
     compileSdk = 36
 
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
-    }
-
-    kotlinOptions {
-        jvmTarget = "17"
     }
 
     sourceSets {
@@ -77,7 +80,9 @@ android {
         // nativa que ainda não passou por release.
         implementation("br.com.dito:ditosdk:$ditoAndroidSdkVersion")
         implementation("com.google.firebase:firebase-messaging:23.4.0")
-        testImplementation("org.jetbrains.kotlin:kotlin-test")
+        // A variante JUnit 5 explícita: com o Kotlin embutido do AGP 9, o `kotlin-test` puro
+        // não ganha a variante do framework (o KGP avulso inferia) e o `@Test` não resolve.
+        testImplementation("org.jetbrains.kotlin:kotlin-test-junit5")
         testImplementation("org.mockito:mockito-core:5.0.0")
     }
 
@@ -91,5 +96,14 @@ android {
                showStandardStreams = true
             }
         }
+    }
+}
+
+// `kotlinOptions` é recusado pelo KGP 2.4 (AGP 9). O `compilerOptions` pede KGP 2.0+, o que o
+// plugin já exigia: o kotlin-stdlib que chega pelas dependências tem metadados 2.1, e um
+// app com KGP 1.9 não compila o plugin nem com o `kotlinOptions` antigo.
+kotlin {
+    compilerOptions {
+        jvmTarget = JvmTarget.JVM_17
     }
 }

@@ -73,6 +73,28 @@ check_ios_pin() {
 check_ios_pin flutter/ios/dito_sdk.podspec Flutter
 check_ios_pin react-native/ios/DitoSdkModule.podspec "React Native"
 
+# SwiftPM: `from: "X.Y.Z"` aceita >= X.Y.Z e < X+1.0.0. O piso é subido à mão (não pelo
+# bump-version.sh), então o que pode dar errado é ele pedir uma versão que o repositório ainda
+# não tem — e o `flutter build` do app integrador não resolveria o pacote.
+check_spm_pin() {
+  local manifest="$1" plugin="$2" floor f_major f_minor f_patch i_major i_minor i_patch
+  floor="$(sed -nE 's#.*\.package\(url: "https://github.com/ditointernet/sdk-mobile", from: "([^"]+)"\).*#\1#p' "$manifest" | head -n 1)"
+  [ -n "$floor" ] || fail "não achei a dependência sdk-mobile (from: \"X.Y.Z\") em $manifest"
+
+  IFS='.' read -r f_major f_minor f_patch <<< "$floor"
+  IFS='.' read -r i_major i_minor i_patch <<< "$ios_version"
+
+  if [ "$i_major" != "$f_major" ] \
+    || [ "${i_minor:-0}" -lt "${f_minor:-0}" ] \
+    || { [ "${i_minor:-0}" = "${f_minor:-0}" ] && [ "${i_patch:-0}" -lt "${f_patch:-0}" ]; }; then
+    fail "$manifest pede sdk-mobile 'from: $floor', que a versão $ios_version do repositório não satisfaz"
+  fi
+
+  echo "✅ DitoSDK $ios_version satisfaz o 'from: $floor' pedido pelo plugin $plugin (SwiftPM)"
+}
+
+check_spm_pin flutter/ios/dito_sdk/Package.swift Flutter
+
 # Android: o pin do Gradle é exato, então não há folga — os dois números têm de ser iguais.
 android_version="$(sed -nE 's/^version[[:space:]]*=.*\??:?[[:space:]]*"([^"]+)".*/\1/p' android/dito-sdk/build.gradle.kts | head -n 1)"
 [ -n "$android_version" ] || fail "não achei version em android/dito-sdk/build.gradle.kts"
