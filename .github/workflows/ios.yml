@@ -4,6 +4,11 @@ on:
   pull_request:
     paths:
       - 'ios/**'
+      # Fora de ios/, mas fazem parte do SDK iOS: o manifesto que o Xcode resolve pela URL do
+      # repositório, os podspecs e a checagem de versão que este job roda.
+      - 'Package.swift'
+      - '*.podspec'
+      - 'scripts/check-version-pins.sh'
       - '.github/workflows/ios.yml'
 
 jobs:
@@ -30,7 +35,7 @@ jobs:
           BASE_REF="HEAD~1"
         fi
 
-        CHANGED_FILES=$(git diff --name-only "$BASE_REF".."$HEAD_REF" | grep -E "^(ios/|\.github/workflows/ios\.yml$)" || true)
+        CHANGED_FILES=$(git diff --name-only "$BASE_REF".."$HEAD_REF" | grep -E "^(ios/|Package\.swift$|[^/]+\.podspec$|scripts/check-version-pins\.sh$|\.github/workflows/ios\.yml$)" || true)
 
         if [ -z "$CHANGED_FILES" ]; then
           echo "has_changes=false" >> $GITHUB_OUTPUT
@@ -39,7 +44,7 @@ jobs:
 
         CODE_CHANGES=$(echo "$CHANGED_FILES" | grep -vE "(Tests/|.*Test\.swift$|.*Tests\.swift$|\.github/workflows/ios\.yml$)" | grep -E "\.(swift|m|h|plist|podspec|pbxproj)$" || true)
 
-        if [ -n "$CODE_CHANGES" ] || echo "$CHANGED_FILES" | grep -q "\.github/workflows/ios\.yml$"; then
+        if [ -n "$CODE_CHANGES" ] || echo "$CHANGED_FILES" | grep -qE "(\.github/workflows/ios\.yml|scripts/check-version-pins\.sh)$"; then
           echo "has_changes=true" >> $GITHUB_OUTPUT
         else
           echo "has_changes=false" >> $GITHUB_OUTPUT
@@ -118,6 +123,18 @@ jobs:
       run: |
         cd ios
         xcodebuild test -project DitoSDK.xcodeproj -scheme DitoSDK -destination "platform=iOS Simulator,id=$IOS_SIMULATOR_UDID"
+
+    # O passo acima compila o SDK como framework, sem SWIFT_PACKAGE: o ramo do Bundle.module
+    # (como o SDK acha os próprios recursos quando instalado pelo SwiftPM) nunca roda ali. Este
+    # testa pelo Package.swift da raiz, o mesmo manifesto que o app integrador resolve.
+    - name: Run Tests (Swift Package)
+      if: steps.check-changes.outputs.has_changes == 'true'
+      env:
+        DITO_TEST_API_KEY: ${{ secrets.DITO_TEST_API_KEY }}
+        DITO_TEST_API_SECRET: ${{ secrets.DITO_TEST_API_SECRET }}
+        DITO_TEST_X_API_KEY: ${{ secrets.DITO_TEST_X_API_KEY }}
+      run: |
+        xcodebuild test -scheme DitoSDK-Package -destination "platform=iOS Simulator,id=$IOS_SIMULATOR_UDID"
 
     - name: Upload artifacts
       if: steps.check-changes.outputs.has_changes == 'true'

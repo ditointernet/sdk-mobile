@@ -19,6 +19,9 @@ case "$project" in
       sed -i.bak -E "s/(:tag[[:space:]]*=>[[:space:]]*')[^']+(' \\+ s\\.version\\.to_s)/\\1ios-v\\2/" "$spec"
       rm -f "$spec.bak"
     done
+    # `sdk_version` dos eventos sai desta constante: pelo SwiftPM o SDK não tem Info.plist próprio.
+    sed -i.bak -E "s/^(let ditoSDKVersion = \")[^\"]+(\")/\1${version}\2/" ios/DitoSDK/Sources/DitoSDKVersion.swift
+    rm -f ios/DitoSDK/Sources/DitoSDKVersion.swift.bak
     # O piso `~> X.Y` dos plugins Flutter (flutter/ios/dito_sdk.podspec) e React Native
     # (react-native/ios/DitoSdkModule.podspec) NÃO acompanha mais este bump. Os dois
     # resolvem o DitoSDK pelo trunk do CocoaPods, que ficou somente leitura em
