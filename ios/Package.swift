@@ -40,7 +40,6 @@ let package = Package(
             path: "DitoSDK",
             exclude: ["Info.plist"],
             resources: [
-                .process("GlobalState.plist"),
                 .process("Persistence/DitoDataModel.xcdatamodeld")
             ]
         ),
