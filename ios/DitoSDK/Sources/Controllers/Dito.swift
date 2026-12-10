@@ -88,6 +88,8 @@ public class Dito {
   }
 
   public func configure() {
+    // Synchronous on purpose: an identify called right after configure() must not lose its mark.
+    Dito.clearStaleIdentifyMarkOnce()
     DispatchQueue.main.async {
       // configure() runs on every receive; remove first so each observer is registered only once.
       NotificationCenter.default.removeObserver(self, name: .reachabilityChanged, object: nil)
@@ -126,6 +128,24 @@ public class Dito {
         DitoLogger.error(error.localizedDescription)
       }
     }
+  }
+
+  private static let staleIdentifyMarkLock = NSLock()
+  private static var didClearStaleIdentifyMark = false
+
+  /// Drops the identify-in-progress mark left by a previous process, once per process.
+  ///
+  /// The mark lives in UserDefaults and survives the app being killed, but the closures waiting
+  /// for that identify live in memory and die with it. Reopening the app within 60 s of an
+  /// interrupted identify left `isSaving == true`, and register/unregister/track waited for an
+  /// identify that would never finish. Only the first configure() clears it: configure() also runs
+  /// on every receive, and clearing then would cut a real identify of this process.
+  static func clearStaleIdentifyMarkOnce() {
+    staleIdentifyMarkLock.lock()
+    defer { staleIdentifyMarkLock.unlock() }
+    guard !didClearStaleIdentifyMark else { return }
+    didClearStaleIdentifyMark = true
+    DitoIdentifyDataManager.shared.deleteIdentifyStamp()
   }
 
   public static func configure(appKey: String, appSecret: String) {
@@ -693,6 +713,13 @@ extension Dito {
     testURLSessionConfiguration = nil
     testNotificationReceivedIngestClient = nil
     testIdentifyTrackIngestClient = nil
+  }
+
+  /// Makes the next configure() behave as the first of a new process.
+  static func resetStaleIdentifyMarkForTests() {
+    staleIdentifyMarkLock.lock()
+    didClearStaleIdentifyMark = false
+    staleIdentifyMarkLock.unlock()
   }
 
   static func setReachabilityConnectionOverrideForTests(_ connection: Reachability.Connection?) {
