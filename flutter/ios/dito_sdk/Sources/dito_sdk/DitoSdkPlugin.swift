@@ -309,8 +309,28 @@ public class DitoSdkPlugin: NSObject, FlutterPlugin, FlutterStreamHandler {
         return
       }
 
-      Dito.unregisterDevice(token: token)
-      result(nil)
+      // Responde só quando o SDK termina, como no Android (NOT-5742). Quem troca de marca
+      // descadastra o token na marca antiga antes de inicializar a nova: o `await` no Dart
+      // precisa esperar o envio. O SDK iOS chama o completion uma única vez, numa thread de
+      // fundo, e o `result` só pode ser respondido na main thread.
+      //
+      // Sem rede ou sem usuário identificado, o SDK iOS guarda o descadastro para reenvio e
+      // devolve `.savedLocally`, nunca erro: aqui isso é sucesso. O `.failure` não acontece
+      // hoje e vira `NETWORK_ERROR`, o mesmo código do Android.
+      Dito.unregisterDevice(token: token) { outcome in
+        DispatchQueue.main.async {
+          switch outcome {
+          case .success:
+            result(nil)
+          case .failure(let error):
+            result(FlutterError(
+              code: "NETWORK_ERROR",
+              message: "Failed to unregister device token: \(error.localizedDescription)",
+              details: nil
+            ))
+          }
+        }
+      }
     case "handleNotificationReceived":
       guard let args = call.arguments as? [String: Any] else {
         result(false)
