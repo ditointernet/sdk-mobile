@@ -21,13 +21,15 @@ let package = Package(
     dependencies: [
         // O DitoSDK 3.8 (token e eventos sem login) saiu só pelo SwiftPM: o trunk do CocoaPods
         // ficou somente leitura em 2026-12-02 com a 3.7.0. O `from:` aceita qualquer 3.x a
-        // partir deste piso, então versões novas do SDK chegam sem mexer aqui.
+        // partir deste piso, então versões novas do SDK chegam sem mexer aqui. O piso é a 3.8.1
+        // porque na 3.8.0 o SDK não achava os próprios recursos quando vinha pelo SwiftPM: a fila
+        // offline ficava desligada e o sdk_version saía errado (NOT-5760).
         //
         // O piso NÃO acompanha o release do iOS (scripts/semantic-release/bump-version.sh):
         // reescrever este arquivo a cada release do iOS geraria um release do plugin sem
         // mudança nenhuma. Suba à mão quando o plugin passar a depender de algo novo do SDK.
         // scripts/check-version-pins.sh confere em CI que o piso existe no repositório.
-        .package(url: "https://github.com/ditointernet/sdk-mobile", from: "3.8.0"),
+        .package(url: "https://github.com/ditointernet/sdk-mobile", from: "3.8.1"),
         // Faixa larga de propósito: o app tem de resolver um único firebase-ios-sdk junto com
         // o FlutterFire (firebase_messaging 15.x usa o Firebase 11, 16.x o 12, 17.x o 13).
         // Um piso maior quebraria o build dos apps que ainda estão no FlutterFire 3.

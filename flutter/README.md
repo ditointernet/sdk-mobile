@@ -98,9 +98,9 @@ configuração da máquina (ou do CI) que compila o app:
 
 | | SPM (`flutter config --enable-swift-package-manager`) | CocoaPods (SPM desligado) |
 |---|---|---|
-| DitoSDK nativo | **3.8.0 ou maior** (qualquer 3.x, via `from: "3.8.0"`) | **parado na 3.7.0** |
+| DitoSDK nativo | **3.8.1 ou maior** (qualquer 3.x, via `from: "3.8.1"`) | **parado na 3.7.0** |
 | Token e eventos sem `identify` (aparelho anônimo) | ✅ | ❌ |
-| Firebase iOS | o mesmo do FlutterFire, uma cópia só (Firebase 11, 12 ou 13) | do CocoaPods |
+| Firebase iOS | o mesmo do FlutterFire, uma cópia só: `firebase-ios-sdk` de 11.0.0 até antes da 14.0.0 (`"11.0.0"..<"14.0.0"`, ou seja, Firebase 11, 12 ou 13) | do CocoaPods |
 | Manifesto do plugin | [`ios/dito_sdk/Package.swift`](ios/dito_sdk/Package.swift) | [`ios/dito_sdk.podspec`](ios/dito_sdk.podspec) |
 
 **Por que o CocoaPods para na 3.7.0.** O repositório central do CocoaPods (o *trunk*) ficou
@@ -140,7 +140,8 @@ funções novas do SDK iOS, a começar pelo envio de token e eventos sem login.
 6. Confira que deu certo:
    - `ios/Podfile.lock`, se existir, **não** lista `DitoSDK` nem `Firebase`;
    - o `Package.resolved` do app (em `ios/Runner.xcworkspace/xcshareddata/swiftpm/`) tem o
-     `sdk-mobile` em 3.8.0 ou maior e **um único** `firebase-ios-sdk`.
+     `sdk-mobile` em 3.8.1 ou maior e **um único** `firebase-ios-sdk`, entre 11.0.0 e
+     13.x (o plugin aceita `"11.0.0"..<"14.0.0"`; o Firebase 14 ainda não é aceito).
 
 Para voltar ao CocoaPods: `flutter config --no-enable-swift-package-manager` e
 `flutter clean`. O app volta ao DitoSDK 3.7.0, sem envio anônimo no iOS.
@@ -1025,7 +1026,7 @@ pod da 3.7.0:
 
 1. No Xcode, **File → Add Package Dependencies…**, URL
    `https://github.com/ditointernet/sdk-mobile`, regra **Up to Next Major Version** a partir de
-   `3.8.0`.
+   `3.8.1`.
 2. Na tela de produtos, marque **apenas** `DitoSDKNotificationService` e escolha o target da
    extension (não o `Runner`: o app já recebe o `DitoSDK` pelo plugin).
 3. A classe da extension é a mesma do passo 3 acima (`class NotificationService:
