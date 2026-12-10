@@ -1,3 +1,27 @@
+### Funcionalidades
+
+- feat(flutter): suporte a Swift Package Manager no iOS (NOT-5672) (44bf94c)
+
+### Correções
+
+- fix(flutter): piso do DitoSDK 3.8.1 no SPM e faixa do firebase-ios-sdk no README (NOT-5760) (6df3737)
+- fix(flutter): unregisterDeviceToken no iOS responde só depois do envio (NOT-5745) (a4ec154)
+- fix(flutter): aplica kotlin-android só sem o Kotlin embutido do AGP 9 (NOT-5674) (89ed228)
+- fix(flutter): unregisterDeviceToken no Android responde só depois do envio (NOT-5742) (f3b2e7b)
+- fix(flutter): explicita a main thread na trava de reentrada do delegate (NOT-5698) (d96126c)
+- fix(flutter): usa namespace próprio no plugin Android (NOT-5673) (320c9cf)
+- fix(flutter): corta o loop de delegates de notificação no iOS (f4c393f)
+
+### Outros
+
+- docs(flutter): guia de migração da 3.5.0 (SPM, AGP 9, unregister) e README com ^3.5.0 (NOT-5676) (aede987)
+- Merge pull request #71 from ditointernet/fix/NOT-5745-flutter-ios-unregister-espera-envio (7c1ed4f)
+- Merge pull request #69 from ditointernet/fix/NOT-5674-flutter-kotlin-condicional (f12796d)
+- Merge pull request #68 from ditointernet/fix/NOT-5742-flutter-unregister-espera-envio (1f1fe1b)
+- docs(flutter): documenta os requisitos de build Android do plugin (NOT-5674) (0f9f5bf)
+- Merge pull request #65 from ditointernet/feat/NOT-5672-flutter-spm (288a850)
+- Merge branch 'main' into release/flutter-spm-agp9 (c6015af)
+
 ### Outros
 
 - chore(release): android 3.10.1 (bc6975a)
