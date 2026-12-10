@@ -37,6 +37,14 @@ if [ "$ios_version" != "$nse_version" ]; then
   fail "DitoSDK está em $ios_version e DitoSDKNotificationService em $nse_version; os dois têm de andar juntos"
 fi
 
+# A constante enviada como `sdk_version` tem de ser a versão publicada. Se o bump deixar de
+# atualizá-la, os eventos saem dizendo a versão anterior, e nada mais acusa.
+sdk_constant="$(sed -nE 's/^let ditoSDKVersion = "([^"]+)".*/\1/p' ios/DitoSDK/Sources/DitoSDKVersion.swift | head -n 1)"
+[ -n "$sdk_constant" ] || fail "não achei ditoSDKVersion em ios/DitoSDK/Sources/DitoSDKVersion.swift"
+if [ "$sdk_constant" != "$ios_version" ]; then
+  fail "ditoSDKVersion está em $sdk_constant e DitoSDK.podspec em $ios_version; os dois têm de andar juntos"
+fi
+
 # `~> X.Y` aceita >= X.Y e < X+1.0. `~> X.Y.Z` aceita >= X.Y.Z e < X.Y+1.0.
 check_ios_pin() {
   local podspec="$1" plugin="$2" constraint satisfied c_major c_minor c_patch i_major i_minor i_patch
