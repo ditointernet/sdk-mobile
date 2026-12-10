@@ -26,9 +26,21 @@ class DitoCoreDataManager {
   private init() {
   }
 
+  // Pelo SwiftPM o código do SDK é compilado dentro do app, e os recursos de `resources:` vão
+  // para um bundle à parte (`DitoSDK_DitoSDK.bundle`), que só o `Bundle.module` acha.
+  // `Bundle(for:)` devolveria o bundle do app, sem o modelo, e a fila offline ficava desligada.
+  // Pelo CocoaPods o SDK é um framework próprio e o modelo está dentro dele.
+  private static var resourceBundle: Bundle {
+    #if SWIFT_PACKAGE
+    return Bundle.module
+    #else
+    return Bundle(for: DitoCoreDataManager.self)
+    #endif
+  }
+
   private func createPersistentContainer() -> NSPersistentContainer? {
     guard
-      let frameworkBundle = Bundle(for: type(of: self)).url(
+      let frameworkBundle = Self.resourceBundle.url(
         forResource: self.model,
         withExtension: "momd"
       ),

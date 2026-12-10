@@ -1,3 +1,12 @@
+### Correções
+
+- fix(ios): marca de identify em andamento vale so para o processo atual (NOT-5785) (b9c5ea6)
+- fix(ios): carrega os recursos do DitoSDK pelo Bundle.module no SPM (NOT-5760) (b087c59)
+
+### Outros
+
+- refactor(ios): remove o Debugger e o GlobalState.plist, que nada usava (NOT-5760) (02cafa5)
+
 ### Funcionalidades
 
 - feat(ios): clique e recebimento de push com dispatch_id, channel e name (NOT-5653) (bad03f5)
