@@ -36,7 +36,7 @@ Ou se publicado no pub.dev:
 
 ```yaml
 dependencies:
-  dito_sdk: ^3.4.0
+  dito_sdk: ^3.5.0
 ```
 
 ### 2. Instale as dependências

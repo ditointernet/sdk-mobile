@@ -20,14 +20,64 @@ A nova versão do SDK traz simplificações significativas na API, melhor tratam
 
 ---
 
-## 👤 Envio sem login: aparelho anônimo (Flutter 3.4.3+)
+## ⬆️ Atualizando para a 3.5.0: SPM e AGP 9
+
+A API Dart não muda. O que muda é o build nativo, mais um comportamento do `unregisterDeviceToken`.
+
+### Requisitos
+
+| | Versão |
+| --- | --- |
+| Flutter | 3.38 ou maior |
+| iOS pelo SPM | `DitoSDK` 3.8.1 ou maior (resolvido sozinho) e `firebase-ios-sdk` de 11.0.0 até antes da 14.0.0, ou seja, FlutterFire com SPM. As combinações de Flutter e `firebase_messaging` estão na [tabela do README](README.md#swift-package-manager-spm-ou-cocoapods) |
+| iOS pelo CocoaPods | segue funcionando, mas o `DitoSDK` fica na 3.7.0, sem envio anônimo |
+| Android | Kotlin Gradle Plugin (KGP) 2.0 ou maior, e AGP 8 ou 9 ([requisitos de build](README.md#android)) |
+
+### Como ligar o SPM no iOS
+
+Siga o passo a passo em [Swift Package Manager (SPM) ou CocoaPods](README.md#swift-package-manager-spm-ou-cocoapods), no README. Em resumo: `flutter config --enable-swift-package-manager`, Deployment Target 16.0 e nenhum `pod 'DitoSDK'` declarado à mão no `Podfile`.
+
+### Contornos que podem sair
+
+Até a 3.4.x, apps no AGP 9 (Flutter 3.44+) precisavam de contornos para compilar o plugin. A 3.5.0 resolve isso no próprio plugin:
+
+- **Namespace do plugin trocado no Gradle:** o plugin agora declara o próprio namespace (`br.com.dito.ditosdk.flutter`). Remova o trecho do `build.gradle` do app que sobrescrevia o `namespace` do `dito_sdk`.
+- **Cópia do `AndroidManifest.xml` sem `package`:** o manifest do plugin já vem sem o atributo `package`. Remova a cópia e o que apontava para ela.
+- **`android.builtInKotlin=false` forçado:** o plugin compila com o Kotlin embutido do AGP 9 ligado ou desligado. Se você desligou só por causa do Dito, pode tirar a linha do `gradle.properties`. Se outro plugin do app ainda precisa dela, pode manter.
+
+Depois de remover, rode `flutter clean` antes do próximo build.
+
+### Mudança de comportamento: `unregisterDeviceToken`
+
+O `await ditoSdk.unregisterDeviceToken(token)` agora só termina depois do envio. Até a 3.4.x, ele terminava na hora.
+
+- **Android sem rede:** lança `PlatformException` com código `NETWORK_ERROR`, e o descadastro não fica guardado para reenvio.
+- **iOS sem rede:** o SDK guarda o descadastro na fila, reenvia depois e o `Future` termina sem erro.
+
+Um `await` sem `try/catch` passa a lançar erro no Android. Recomendamos:
+
+```dart
+try {
+  await ditoSdk.unregisterDeviceToken(token);
+} on PlatformException catch (e) {
+  if (e.code == 'NETWORK_ERROR') {
+    // Sem internet: o descadastro não chegou à Dito. Tente de novo depois.
+  }
+}
+```
+
+Detalhes em [`unregisterDeviceToken`](README.md#unregisterdevicetoken), no README.
+
+---
+
+## 👤 Envio sem login: aparelho anônimo (Android: plugin 3.4.3+ · iOS: plugin 3.5.0+ pelo SPM)
 
 As SDKs nativas passaram a enviar `track`, `registerDeviceToken` e `unregisterDeviceToken` sem `identify`, como **aparelho anônimo**: o request vai com `user_id` vazio e com o id do aparelho, e a Dito cria uma ficha por aparelho com `user_id = sha1(lower(trim(device_id)))`. A API do plugin não muda.
 
 | Plataforma | Onde vale |
 | --- | --- |
-| Android | Já vale: o envio anônimo chegou na SDK nativa 3.9.0, e o plugin fixa a 3.10.0 desde o Flutter 3.4.4 |
-| iOS | **Ainda não vale.** O plugin resolve o `DitoSDK` pelo CocoaPods, que ficou somente leitura em 2026-12-02 na 3.7.0. A 3.8.0, com o envio anônimo, só existe no Swift Package Manager. No iOS, `track` e token continuam esperando o `identify` |
+| Android | Já vale: o envio anônimo chegou na SDK nativa 3.9.0, e o plugin fixa a 3.10.0 ou maior desde o plugin 3.4.4 (hoje, 3.10.1) |
+| iOS | **Vale a partir do plugin 3.5.0, só pelo Swift Package Manager (SPM)**, que resolve o `DitoSDK` 3.8.1 ou maior. **Pelo CocoaPods não vale:** o trunk ficou somente leitura em 2026-12-02 e o `DitoSDK` ficou na 3.7.0, então `track` e token continuam esperando o `identify`. Para ligar o SPM, veja [Atualizando para a 3.5.0](#️-atualizando-para-a-350-spm-e-agp-9) |
 
 Onde vale, o comportamento é o das SDKs nativas:
 
