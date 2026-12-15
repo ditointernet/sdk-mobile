@@ -60,12 +60,14 @@ jobs:
       uses: actions/setup-node@v3
       with:
         node-version: '18'
+        cache: npm
+        cache-dependency-path: react-native/package-lock.json
 
     - name: Install dependencies
       if: steps.check-changes.outputs.has_changes == 'true'
       run: |
         cd react-native
-        npm install
+        npm ci
 
     - name: Lint
       if: steps.check-changes.outputs.has_changes == 'true'
@@ -77,7 +79,7 @@ jobs:
       if: steps.check-changes.outputs.has_changes == 'true'
       run: |
         cd react-native
-        npm test -- --coverage || echo "Tests not configured"
+        npm test -- --coverage
 
     - name: Type check
       if: steps.check-changes.outputs.has_changes == 'true'
