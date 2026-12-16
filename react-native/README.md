@@ -56,7 +56,8 @@ yarn add @ditointernet/dito-sdk
 - **iOS com o SDK 3.8+.** O plugin pede o `DitoSDK` ao Swift Package Manager, a partir da 3.8.1. Se o seu `Podfile` declarava `pod 'DitoSDK'` à mão, remova a linha. Depois, rode `pod install` de novo.
 - **O lado iOS do plugin passa a ser incluído no app.** Na 1.x o autolinking não achava o podspec do plugin, então os métodos nativos não existiam no iOS. Se o seu app chamava o plugin só no Android por causa disso, as chamadas no iOS agora funcionam.
 - **Sem `identify`, o iOS também envia token e eventos como aparelho anônimo,** como o Android já fazia.
-- A API em JavaScript não mudou.
+- **`unregisterDeviceToken` no iOS espera o envio,** como no Android: a Promise só resolve depois que o SDK processa o descadastro. Sem rede ela resolve do mesmo jeito, porque o SDK iOS guarda o descadastro para reenvio.
+- A assinatura da API em JavaScript não mudou.
 
 ## ⚙️ Configuração Inicial
 
@@ -436,13 +437,13 @@ if (token) {
 **Notas**:
 - Use este método quando o app não deve mais receber push naquele aparelho (por exemplo, o usuário desabilitou notificações ou o app decide descadastrar no logout). Na troca de marca, ele é obrigatório (ver a nota **Troca de marca** logo abaixo)
 - No Android, a Promise só resolve depois do envio e rejeita com `NETWORK_ERROR` se ele falhar; um descadastro que falha não é reenviado. Antes desta versão, a Promise resolvia na hora, sem esperar o envio: quem chama com `await` sem `try/catch` precisa tratar a rejeição
-- No iOS, a Promise resolve sem esperar o envio e falha de rede não rejeita: o descadastro entra na fila de retry. A chave usada é a que estiver ativa quando o descadastro é processado, então um `initialize` com outra chave logo em seguida pode fazer o descadastro sair com a chave nova
+- No iOS, a partir da 2.0.0, a Promise também só resolve depois que o SDK processa o descadastro (antes, resolvia na hora). Sem rede, o SDK guarda o descadastro para reenvio e a Promise resolve do mesmo jeito, sem rejeitar; o reenvio sai com a chave ativa naquele momento, então, na troca de marca sem rede, o token pode continuar cadastrado na marca anterior
 
 **Troca de marca**: a SDK não descadastra o token da marca anterior. O app faz isso sozinho, só quando a marca muda (não no logout nem na troca de usuário da mesma marca):
 
 1. compara a chave nova com a chave anterior, que o próprio app guarda no aparelho;
 2. se mudou, chama `initialize` com a chave anterior. Com o app recém-aberto, a SDK ainda não foi inicializada, e sem isso o `unregisterDeviceToken` rejeita com `NOT_INITIALIZED`;
-3. chama `await DitoSdk.unregisterDeviceToken(token)` dentro de um `try/catch`: uma falha não interrompe a troca, o app só a registra. No Android, a Promise só resolve depois do envio, porque o `initialize` com outra chave fecha a SDK em uso e cancela um envio que ainda não terminou; se ela rejeitar (sem rede, por exemplo), o descadastro não é reenviado e o token continua cadastrado na marca anterior;
+3. chama `await DitoSdk.unregisterDeviceToken(token)` dentro de um `try/catch`: uma falha não interrompe a troca, o app só a registra. A Promise só resolve depois do envio, porque o `initialize` com outra chave muda a chave usada pela SDK: no Android ele fecha a SDK em uso e cancela um envio que ainda não terminou, e no iOS o descadastro sairia com a chave nova. Se ela rejeitar no Android (sem rede, por exemplo), o descadastro não é reenviado e o token continua cadastrado na marca anterior;
 4. chama `initialize` com a chave nova e guarda essa chave no aparelho para a próxima comparação. Onde guardar fica a critério do app;
 5. chama `identify` e depois `registerDeviceToken(token)` de novo. No Android, o `unregisterDeviceToken` apaga o último token guardado, então o `identify` na marca nova não o reenvia sozinho.
 

@@ -361,7 +361,25 @@ public class DitoSdkModule: RCTEventEmitter {
       return
     }
 
-    Dito.unregisterDevice(token: token)
-    resolve(nil)
+    // Resolve só quando o SDK termina, como no Android (NOT-5648) e no Flutter iOS (NOT-5745).
+    // Na troca de marca o app descadastra o token com a chave anterior e logo depois chama
+    // `initialize` com a nova: o `await` no JS precisa esperar o envio, senão o descadastro
+    // sai com a chave nova e o token continua cadastrado na marca anterior.
+    //
+    // Sem rede ou sem usuário identificado, o SDK iOS guarda o descadastro para reenvio e
+    // devolve `.savedLocally`, nunca erro: aqui isso é sucesso. O `.failure` não acontece
+    // hoje e vira `NETWORK_ERROR`, o mesmo código do Android.
+    Dito.unregisterDevice(token: token) { outcome in
+      switch outcome {
+      case .success:
+        resolve(nil)
+      case .failure(let error):
+        reject(
+          "NETWORK_ERROR",
+          "Failed to unregister device token: \(error.localizedDescription)",
+          error
+        )
+      }
+    }
   }
 }
