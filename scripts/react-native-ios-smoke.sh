@@ -40,11 +40,11 @@ grep -q "^platform :ios, '16.0'" ios/Podfile
 # O fmt 11.0 que vem com o React Native 0.76 não compila em C++20 no Xcode 16.3+ (consteval).
 # É um problema do React Native, que o app já tem sem a Dito; o contorno conhecido é compilar
 # só esse pod em C++17.
+# Vai depois do `react_native_post_install`, que põe C++20 em todos os pods.
 ruby -e '
   p = "ios/Podfile"; s = File.read(p)
-  hook = "    react_native_post_install("
-  abort "react_native_post_install não encontrado no Podfile" unless s.include?(hook)
-  s.sub!(hook, "    installer.pods_project.targets.select { |t| t.name == %q(fmt) }.each { |t| t.build_configurations.each { |c| c.build_settings[%q(CLANG_CXX_LANGUAGE_STANDARD)] = %q(c++17) } }\n" + hook)
+  fix = "    installer.pods_project.targets.select { |t| t.name == %q(fmt) }.each { |t| t.build_configurations.each { |c| c.build_settings[%q(CLANG_CXX_LANGUAGE_STANDARD)] = %q(c++17) } }\n"
+  s.sub!(/^(\s*react_native_post_install\(.*?^\s*\)\n)/m) { $1 + fix } or abort "react_native_post_install não encontrado no Podfile"
   File.write(p, s)
 '
 
