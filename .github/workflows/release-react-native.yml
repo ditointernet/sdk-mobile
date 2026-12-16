@@ -58,11 +58,13 @@ jobs:
         uses: actions/setup-node@v4
         with:
           node-version: '24'
+          cache: npm
+          cache-dependency-path: react-native/package-lock.json
 
       - name: Install dependencies
         run: |
           cd react-native
-          npm install
+          npm ci
 
       - name: Lint
         run: |
@@ -72,12 +74,12 @@ jobs:
       - name: Run tests
         run: |
           cd react-native
-          npm test -- --coverage || echo "Tests not configured"
+          npm test -- --coverage
 
       - name: Type check
         run: |
           cd react-native
-          npm run type-check || npx tsc --noEmit || echo "TypeScript not configured"
+          npm run type-check
 
       - name: Publish React Native
         env:
