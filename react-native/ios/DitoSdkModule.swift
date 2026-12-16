@@ -63,36 +63,38 @@ private struct ClickDelivery: @unchecked Sendable {
   let payload: [String: Any]
 }
 
+/// `public` para o `AppDelegate` do app chamar os métodos estáticos de push (README, seção iOS).
+/// Internal, o Swift do app não enxergava a classe e lia `DitoSdkModule` como o nome do módulo.
 @objc(DitoSdkModule)
-class DitoSdkModule: RCTEventEmitter {
+public class DitoSdkModule: RCTEventEmitter {
 
   /// Nome do evento; espelha `NOTIFICATION_CLICK_EVENT` no TypeScript.
   private static let notificationClickEvent = "dito_notification_click"
 
   private static let clickState = DitoClickBridgeState()
 
-  override init() {
+  public override init() {
     super.init()
     DitoSdkModule.clickState.register(self)
   }
 
-  override static func moduleName() -> String! {
+  public override static func moduleName() -> String! {
     return "DitoSdkModule"
   }
 
-  override static func requiresMainQueueSetup() -> Bool {
+  public override static func requiresMainQueueSetup() -> Bool {
     return false
   }
 
-  override func supportedEvents() -> [String]! {
+  public override func supportedEvents() -> [String]! {
     return [DitoSdkModule.notificationClickEvent]
   }
 
-  override func startObserving() {
+  public override func startObserving() {
     DitoSdkModule.clickState.setObserving(true)
   }
 
-  override func stopObserving() {
+  public override func stopObserving() {
     DitoSdkModule.clickState.setObserving(false)
   }
 
