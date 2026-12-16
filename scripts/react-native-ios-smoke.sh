@@ -82,7 +82,12 @@ RCT_NO_LAUNCH_PACKAGER=1 xcodebuild \
   -derivedDataPath "$work/DerivedData" \
   -clonedSourcePackagesDirPath "$work/SourcePackages" \
   build | tee "$work/xcodebuild.log" | grep -E "error:|warning: .*DitoSdkModule|BUILD (SUCCEEDED|FAILED)" || true
-grep -q "BUILD SUCCEEDED" "$work/xcodebuild.log" || { echo "❌ build iOS falhou; log em $work/xcodebuild.log" >&2; exit 1; }
+if ! grep -q "BUILD SUCCEEDED" "$work/xcodebuild.log"; then
+  # O erro do linker vem em várias linhas sem `error:` (Undefined symbols, referenced from...).
+  grep -E -B2 -A12 "Undefined symbols|ld: |duplicate symbol" "$work/xcodebuild.log" | head -n 80 >&2 || true
+  echo "❌ build iOS falhou; log em $work/xcodebuild.log" >&2
+  exit 1
+fi
 
 # O DitoSDK resolvido pelo SwiftPM e o modelo do Core Data dentro do app: sem ele a fila
 # offline não abre em runtime, mesmo com o build verde.
