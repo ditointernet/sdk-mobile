@@ -22,13 +22,14 @@ case "$project" in
     # `sdk_version` dos eventos sai desta constante: pelo SwiftPM o SDK não tem Info.plist próprio.
     sed -i.bak -E "s/^(let ditoSDKVersion = \")[^\"]+(\")/\1${version}\2/" ios/DitoSDK/Sources/DitoSDKVersion.swift
     rm -f ios/DitoSDK/Sources/DitoSDKVersion.swift.bak
-    # O piso `~> X.Y` dos plugins Flutter (flutter/ios/dito_sdk.podspec) e React Native
-    # (react-native/ios/DitoSdkModule.podspec) NÃO acompanha mais este bump. Os dois
-    # resolvem o DitoSDK pelo trunk do CocoaPods, que ficou somente leitura em
-    # 2026-12-02 com a 3.7.0 como última versão: subir o piso para uma versão que só
-    # existe no SwiftPM deixaria todo `pod install` de app Flutter/RN sem resolver.
-    # Mexer nesses arquivos também fazia o commit de release do iOS contar como mudança
-    # em flutter/ e react-native/ e disparar um release dos plugins sem mudança nenhuma.
+    # O piso do DitoSDK nos plugins NÃO acompanha este bump. O Flutter pelo CocoaPods
+    # (flutter/ios/dito_sdk.podspec, `~> X.Y`) resolve pelo trunk, que ficou somente leitura
+    # em 2026-12-02 com a 3.7.0: subir o piso deixaria o `pod install` sem resolver. Pelo
+    # SwiftPM (flutter/ios/dito_sdk/Package.swift, `from:`, e react-native/DitoSdkModule.podspec,
+    # `minimumVersion`) a regra já aceita as versões novas da mesma major, e o piso é subido à
+    # mão quando o plugin passar a depender de algo novo. Mexer nesses arquivos também faria o
+    # commit de release do iOS contar como mudança em flutter/ e react-native/ e disparar um
+    # release dos plugins sem mudança nenhuma.
     ;;
   flutter)
     sed -i.bak -E "s/^version:[[:space:]]+.*/version: ${version}/" flutter/pubspec.yaml

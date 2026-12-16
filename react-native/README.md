@@ -17,7 +17,7 @@ Com o Dito SDK React Native Plugin você pode:
 
 | Requisito        | Versão Mínima |
 | ---------------- | ------------- |
-| React Native     | 0.72.0+ (Android: 0.76+) |
+| React Native     | 0.76.0+       |
 | React            | 18.0.0+       |
 | TypeScript       | 5.0+          |
 | Node.js          | 16+           |
@@ -48,7 +48,15 @@ npm install @ditointernet/dito-sdk
 yarn add @ditointernet/dito-sdk
 ```
 
-**Nota para iOS**: O SDK iOS é instalado via CocoaPods quando você executa `pod install` no diretório `ios/` do seu projeto React Native: o plugin depende do pod `DitoSDK` publicado no CocoaPods, com versão fixada (`~> X.Y`).
+**Nota para iOS**: o `pod install` instala o plugin, e o plugin pede o SDK iOS (`DitoSDK`) ao Swift Package Manager, a partir da 3.8.1 e até a próxima major. O app não precisa declarar o `DitoSDK` no `Podfile`.
+
+### Migrando da 1.x para a 2.0
+
+- **React Native 0.76+.** O `peerDependencies` passou de `>=0.72` para `>=0.76`, o mínimo que o Android já exigia na 1.x.
+- **iOS com o SDK 3.8+.** O plugin pede o `DitoSDK` ao Swift Package Manager, a partir da 3.8.1. Se o seu `Podfile` declarava `pod 'DitoSDK'` à mão, remova a linha. Depois, rode `pod install` de novo.
+- **O lado iOS do plugin passa a ser incluído no app.** Na 1.x o autolinking não achava o podspec do plugin, então os métodos nativos não existiam no iOS. Se o seu app chamava o plugin só no Android por causa disso, as chamadas no iOS agora funcionam.
+- **Sem `identify`, o iOS também envia token e eventos como aparelho anônimo,** como o Android já fazia.
+- A API em JavaScript não mudou.
 
 ## ⚙️ Configuração Inicial
 
@@ -64,7 +72,24 @@ pod install
 cd ..
 ```
 
-O SDK iOS vem do pod `DitoSDK` publicado no CocoaPods, hoje na 3.7.0. Para mais detalhes, consulte o [iOS README](../ios/README.md).
+O plugin pede o SDK iOS (`DitoSDK`) ao Swift Package Manager com o `spm_dependency` do React Native, a partir da 3.8.1 e até a próxima major. O `pod install` resolve o pacote direto do repositório [`ditointernet/sdk-mobile`](https://github.com/ditointernet/sdk-mobile), sem passar pelo trunk do CocoaPods, que ficou somente leitura em 02/12/2026 com a 3.7.0. Não é preciso mudar o `Podfile` nem usar `use_frameworks!`.
+
+Requisitos do iOS:
+
+- React Native 0.76+ (o `spm_dependency`, que o plugin usa para pedir o pacote, existe a partir do 0.75)
+- iOS 16.0 ou maior como mínimo do app: `platform :ios, '16.0'` no `Podfile` e o deployment target do target do app no Xcode (o template do React Native vem com 15.1)
+- Xcode 16+
+
+Para mais detalhes do SDK nativo, consulte o [iOS README](../ios/README.md).
+
+> **Ainda no React Native 0.72–0.74?** Fora do suportado, mas há um caminho: sem `spm_dependency`, o plugin pede o `DitoSDK` 3.8.1+ ao CocoaPods, e o trunk não tem essa versão. Declare os pods pelo git no `Podfile` do app, com `use_frameworks! :linkage => :static` (sem frameworks o pod `DitoSDK` não compila, [NOT-5840](https://ditointernet.atlassian.net/browse/NOT-5840)). Sem essas linhas, o `pod install` falha dizendo que nenhuma versão do `DitoSDK` satisfaz `>= 3.8.1, < 4.0`.
+>
+> ```ruby
+> pod 'DitoSDK', :git => 'https://github.com/ditointernet/sdk-mobile.git', :tag => 'ios-v3.8.1'
+> pod 'DitoSDKNotificationService', :git => 'https://github.com/ditointernet/sdk-mobile.git', :tag => 'ios-v3.8.1'
+> ```
+>
+> Esse caminho não é testado no CI e exige trocar a tag à mão a cada versão do SDK iOS.
 
 #### Android
 
@@ -296,7 +321,7 @@ try {
 ```
 
 **Notas**:
-- Sem `identify`, eventos e registro de token são enviados como aparelho anônimo (no Android, a partir do SDK nativo 3.9; no iOS, a partir do SDK nativo 3.8, que só sai pelo SwiftPM — o plugin ainda resolve o DitoSDK pelo CocoaPods, parado na 3.7.0, então no iOS isso ainda não vale); depois do `identify`, vão com o usuário
+- Sem `identify`, eventos e registro de token são enviados como aparelho anônimo (no Android, a partir do SDK nativo 3.9; no iOS, a partir do SDK nativo 3.8); depois do `identify`, vão com o usuário
 - O email é opcional, mas se fornecido deve ser válido
 
 ---
@@ -338,7 +363,7 @@ try {
 ```
 
 **Notas**:
-- Sem `identify`, eventos e registro de token são enviados como aparelho anônimo (no Android, a partir do SDK nativo 3.9; no iOS, a partir do SDK nativo 3.8, que só sai pelo SwiftPM — o plugin ainda resolve o DitoSDK pelo CocoaPods, parado na 3.7.0, então no iOS isso ainda não vale); depois do `identify`, vão com o usuário
+- Sem `identify`, eventos e registro de token são enviados como aparelho anônimo (no Android, a partir do SDK nativo 3.9; no iOS, a partir do SDK nativo 3.8); depois do `identify`, vão com o usuário
 - Dados são sincronizados automaticamente em background
 
 ---
@@ -475,22 +500,31 @@ messaging().onMessage(async (message) => {
 | `actions` | `DitoPushAction[]` | `data.actions` (máx. 2, ordem significativa) |
 | `customData` | `Record<string, string>` | `data.custom_data`, variáveis já substituídas |
 
-No iOS, imagem e botões exigem uma Notification Service Extension no app, linkando o pod
+No iOS, imagem e botões exigem uma Notification Service Extension no app, linkando o módulo
 `DitoSDKNotificationService`. Sem ela o push degrada para título e corpo — **sem erro
 nenhum**, e o mesmo push continua a aparecer completo no Android. É o sintoma clássico de
 extension ausente, e num app híbrido é o passo esquecido com mais frequência: a extension
 roda num processo próprio, sem bridge JS, e nada disso passa pelo JavaScript.
 
-Dois detalhes do `Podfile` que decidem se isso funciona:
+No React Native, a extension recebe o módulo pelo Swift Package Manager, no projeto do app,
+e **não** pelo `Podfile`:
 
-- o target da extension é **irmão** do target do app, no topo do arquivo, nunca aninhado
-  dentro dele — aninhar herdaria os pods do app, que uma app extension não pode linkar;
-- ele declara **só** `DitoSDKNotificationService`, nunca o `DitoSDK` completo, que usa
-  `UIApplication` e CoreData.
+1. No Xcode, crie o target: **File → New → Target… → Notification Service Extension** (ex.: `DitoNotificationServiceExtension`), com deployment target 16.0 ou maior.
+2. **File → Add Package Dependencies…**, com a URL `https://github.com/ditointernet/sdk-mobile.git` e a regra **Up to Next Major Version** a partir de **3.8.1**, a mesma que o plugin usa.
+3. Na tela de produtos, marque **só** `DitoSDKNotificationService` e associe-o ao target da extension. Não adicione nada ao target do app: o plugin já traz o `DitoSDK`. Nunca linke o `DitoSDK` completo na extension, porque ele usa `UIApplication` e CoreData.
+4. Troque o conteúdo do `NotificationService.swift` gerado por:
 
-O passo a passo está em [`ios/README.md`](../ios/README.md), e há uma referência a funcionar
-em [`flutter/sample_application/ios/NotificationServiceExtension/`](../flutter/sample_application/ios/NotificationServiceExtension/)
-— o lado nativo é idêntico em Flutter e React Native.
+   ```swift
+   import DitoSDKNotificationService
+
+   class NotificationService: DitoNotificationService {}
+   ```
+
+Não declare `pod 'DitoSDKNotificationService'` para a extension no `Podfile`. O pacote do SDK
+que o plugin traz pelo Swift Package Manager já contém um módulo com esse nome, e o pod
+criaria um segundo no mesmo build.
+
+O que a classe base faz está em [`ios/README.md`](../ios/README.md#3-herdar-da-classe-base).
 
 ### 👆 Clique em notificação e em botão de ação
 
@@ -880,13 +914,20 @@ Se você estiver enfrentando problemas de performance, verifique:
 **iOS:**
 - Certifique-se de que o iOS deployment target é pelo menos 16.0
 - Execute `pod install` no diretório `ios/` do seu projeto React Native
-- O SDK iOS vem do pod `DitoSDK` publicado no CocoaPods, com versão fixada pelo plugin
+- O SDK iOS vem do Swift Package Manager, pedido pelo plugin; não declare `pod 'DitoSDK'` no `Podfile`
+- React Native 0.76 com Xcode 16.3 ou maior: o pod `fmt` do próprio React Native falha com `call to consteval function ... is not a constant expression`. Não é da Dito; o contorno conhecido é compilar esse pod em C++17, no `post_install` do `Podfile`:
+
+  ```ruby
+  installer.pods_project.targets.select { |t| t.name == 'fmt' }.each do |t|
+    t.build_configurations.each { |c| c.build_settings['CLANG_CXX_LANGUAGE_STANDARD'] = 'c++17' }
+  end
+  ```
 
 ### Eventos não aparecem no painel Dito
 
 **Checklist**:
 1. ✅ SDK inicializado (`DitoSdk.initialize()`)
-2. ✅ Usuário identificado antes do evento, se ele deve ir com o usuário (sem `identify`, vai como aparelho anônimo no Android a partir do SDK nativo 3.9; no iOS, ainda não, porque o plugin resolve o DitoSDK 3.7.0 do CocoaPods)
+2. ✅ Usuário identificado antes do evento, se ele deve ir com o usuário (sem `identify`, vai como aparelho anônimo)
 3. ✅ Conexão com internet (ou aguardar sincronização offline)
 
 ```typescript

@@ -53,6 +53,16 @@ private final class DitoClickBridgeState: @unchecked Sendable {
   }
 }
 
+/// Leva o módulo e o payload do clique até a main queue.
+///
+/// Nem `RCTEventEmitter` nem `[String: Any]` são `Sendable`, e o Swift 6 recusa mandá-los
+/// para outra fila. Depois de montado, o payload não é mais mexido, e o módulo só é usado
+/// dentro do bloco da main queue, para o `sendEvent`.
+private struct ClickDelivery: @unchecked Sendable {
+  let module: RCTEventEmitter
+  let payload: [String: Any]
+}
+
 @objc(DitoSdkModule)
 class DitoSdkModule: RCTEventEmitter {
 
@@ -66,11 +76,11 @@ class DitoSdkModule: RCTEventEmitter {
     DitoSdkModule.clickState.register(self)
   }
 
-  static func moduleName() -> String! {
+  override static func moduleName() -> String! {
     return "DitoSdkModule"
   }
 
-  static func requiresMainQueueSetup() -> Bool {
+  override static func requiresMainQueueSetup() -> Bool {
     return false
   }
 
@@ -210,8 +220,9 @@ class DitoSdkModule: RCTEventEmitter {
     guard let module = clickState.moduleForDelivery(orHold: payload) else {
       return
     }
+    let delivery = ClickDelivery(module: module, payload: payload)
     DispatchQueue.main.async {
-      module.sendEvent(withName: notificationClickEvent, body: payload)
+      delivery.module.sendEvent(withName: notificationClickEvent, body: delivery.payload)
     }
   }
 

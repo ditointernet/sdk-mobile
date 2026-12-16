@@ -71,7 +71,6 @@ check_ios_pin() {
 }
 
 check_ios_pin flutter/ios/dito_sdk.podspec Flutter
-check_ios_pin react-native/ios/DitoSdkModule.podspec "React Native"
 
 # SwiftPM: `from: "X.Y.Z"` aceita >= X.Y.Z e < X+1.0.0. O piso é subido à mão (não pelo
 # bump-version.sh), então o que pode dar errado é ele pedir uma versão que o repositório ainda
@@ -94,6 +93,35 @@ check_spm_pin() {
 }
 
 check_spm_pin flutter/ios/dito_sdk/Package.swift Flutter
+
+# React Native: o podspec do plugin pede o DitoSDK ao SwiftPM com `spm_dependency`
+# (`upToNextMajorVersion` a partir de `minimumVersion`), a mesma regra do `from:` acima.
+check_spm_podspec_pin() {
+  local podspec="$1" plugin="$2" floor f_major f_minor f_patch i_major i_minor i_patch
+  grep -q "url: 'https://github.com/ditointernet/sdk-mobile.git'" "$podspec" \
+    || fail "não achei o spm_dependency do sdk-mobile em $podspec"
+  grep -q "kind: 'upToNextMajorVersion'" "$podspec" \
+    || fail "$podspec deveria pedir o sdk-mobile com kind: 'upToNextMajorVersion'"
+  floor="$(sed -nE "s/.*minimumVersion: '([^']+)'.*/\1/p" "$podspec" | head -n 1)"
+  [ -n "$floor" ] || fail "não achei minimumVersion em $podspec"
+
+  IFS='.' read -r f_major f_minor f_patch <<< "$floor"
+  IFS='.' read -r i_major i_minor i_patch <<< "$ios_version"
+
+  if [ "$i_major" != "$f_major" ] \
+    || [ "${i_minor:-0}" -lt "${f_minor:-0}" ] \
+    || { [ "${i_minor:-0}" = "${f_minor:-0}" ] && [ "${i_patch:-0}" -lt "${f_patch:-0}" ]; }; then
+    fail "$podspec pede sdk-mobile a partir de $floor, que a versão $ios_version do repositório não satisfaz"
+  fi
+
+  # O caminho sem `spm_dependency` (React Native < 0.75) pede ao CocoaPods o mesmo piso.
+  grep -q "s.dependency 'DitoSDK', '>= $floor', '< $((f_major + 1)).0'" "$podspec" \
+    || fail "$podspec: o s.dependency 'DitoSDK' do React Native antigo deveria pedir '>= $floor', '< $((f_major + 1)).0'"
+
+  echo "✅ DitoSDK $ios_version satisfaz o 'minimumVersion: $floor' pedido pelo plugin $plugin (SwiftPM)"
+}
+
+check_spm_podspec_pin react-native/DitoSdkModule.podspec "React Native"
 
 # Android: o pin do Gradle é exato, então não há folga — os dois números têm de ser iguais.
 android_version="$(sed -nE 's/^version[[:space:]]*=.*\??:?[[:space:]]*"([^"]+)".*/\1/p' android/dito-sdk/build.gradle.kts | head -n 1)"
