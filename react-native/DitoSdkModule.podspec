@@ -18,6 +18,12 @@ Pod::Spec.new do |s|
   s.swift_version    = '6.0'
   s.pod_target_xcconfig = { 'DEFINES_MODULE' => 'YES' }
   s.static_framework = true
+  # O SwiftProtobuf e o Connect, que vêm com o DitoSDK, puxam as bibliotecas de compatibilidade
+  # do Swift (swiftCompatibility56...). No runner do GitHub (Xcode 26.6, com o toolchain do
+  # Metal instalado), o link do app só recebia o caminho do Metal.xctoolchain, que não as tem, e
+  # falhava com `Undefined symbols __swift_FORCE_LOAD_$_swiftCompatibility56`.
+  # `$(DT_TOOLCHAIN_DIR)` é sempre o toolchain do Xcode.
+  s.user_target_xcconfig = { 'LIBRARY_SEARCH_PATHS' => '$(inherited) "$(DT_TOOLCHAIN_DIR)/usr/lib/swift/$(PLATFORM_NAME)"' }
   s.dependency 'React-Core'
 
   # O DitoSDK vem do Swift Package Manager, não do trunk do CocoaPods: o trunk ficou somente

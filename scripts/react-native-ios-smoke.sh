@@ -75,6 +75,9 @@ if grep -q "^  - DitoSDK " ios/Podfile.lock; then
   exit 1
 fi
 
+xcodebuild -workspace ios/DitoSmoke.xcworkspace -scheme DitoSmoke -sdk iphonesimulator -showBuildSettings 2>/dev/null \
+  | grep -E '^ *(TOOLCHAINS|TOOLCHAIN_DIR|DT_TOOLCHAIN_DIR) =' || true
+
 # RCT_NO_LAUNCH_PACKAGER: a fase "Start Packager" abriria o Metro num Terminal.
 RCT_NO_LAUNCH_PACKAGER=1 xcodebuild \
   -workspace ios/DitoSmoke.xcworkspace -scheme DitoSmoke -configuration Debug \
