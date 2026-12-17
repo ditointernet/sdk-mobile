@@ -366,9 +366,9 @@ public class DitoSdkModule: RCTEventEmitter {
     // `initialize` com a nova: o `await` no JS precisa esperar o envio, senão o descadastro
     // sai com a chave nova e o token continua cadastrado na marca anterior.
     //
-    // Sem rede ou sem usuário identificado, o SDK iOS guarda o descadastro para reenvio e
-    // devolve `.savedLocally`, nunca erro: aqui isso é sucesso. O `.failure` não acontece
-    // hoje e vira `NETWORK_ERROR`, o mesmo código do Android.
+    // Sem rede, ou com um `identify` ainda em andamento, o SDK iOS (3.8.1) guarda o descadastro
+    // para reenvio e devolve `.savedLocally`, nunca erro: aqui isso é sucesso. Aparelho anônimo
+    // envia na hora. O `.failure` não acontece hoje e vira `NETWORK_ERROR`, o mesmo código do Android.
     Dito.unregisterDevice(token: token) { outcome in
       switch outcome {
       case .success:
