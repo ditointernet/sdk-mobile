@@ -75,7 +75,7 @@ jobs:
       if: steps.check-changes.outputs.has_changes == 'true'
       run: |
         cd react-native
-        npm run lint || echo "Lint script not configured"
+        npm run lint
 
     - name: Run tests
       if: steps.check-changes.outputs.has_changes == 'true'
