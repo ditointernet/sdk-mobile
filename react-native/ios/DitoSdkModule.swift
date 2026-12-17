@@ -53,36 +53,48 @@ private final class DitoClickBridgeState: @unchecked Sendable {
   }
 }
 
+/// Leva o módulo e o payload do clique até a main queue.
+///
+/// Nem `RCTEventEmitter` nem `[String: Any]` são `Sendable`, e o Swift 6 recusa mandá-los
+/// para outra fila. Depois de montado, o payload não é mais mexido, e o módulo só é usado
+/// dentro do bloco da main queue, para o `sendEvent`.
+private struct ClickDelivery: @unchecked Sendable {
+  let module: RCTEventEmitter
+  let payload: [String: Any]
+}
+
+/// `public` para o `AppDelegate` do app chamar os métodos estáticos de push (README, seção iOS).
+/// Internal, o Swift do app não enxergava a classe e lia `DitoSdkModule` como o nome do módulo.
 @objc(DitoSdkModule)
-class DitoSdkModule: RCTEventEmitter {
+public class DitoSdkModule: RCTEventEmitter {
 
   /// Nome do evento; espelha `NOTIFICATION_CLICK_EVENT` no TypeScript.
   private static let notificationClickEvent = "dito_notification_click"
 
   private static let clickState = DitoClickBridgeState()
 
-  override init() {
+  public override init() {
     super.init()
     DitoSdkModule.clickState.register(self)
   }
 
-  static func moduleName() -> String! {
+  public override static func moduleName() -> String! {
     return "DitoSdkModule"
   }
 
-  static func requiresMainQueueSetup() -> Bool {
+  public override static func requiresMainQueueSetup() -> Bool {
     return false
   }
 
-  override func supportedEvents() -> [String]! {
+  public override func supportedEvents() -> [String]! {
     return [DitoSdkModule.notificationClickEvent]
   }
 
-  override func startObserving() {
+  public override func startObserving() {
     DitoSdkModule.clickState.setObserving(true)
   }
 
-  override func stopObserving() {
+  public override func stopObserving() {
     DitoSdkModule.clickState.setObserving(false)
   }
 
@@ -210,8 +222,9 @@ class DitoSdkModule: RCTEventEmitter {
     guard let module = clickState.moduleForDelivery(orHold: payload) else {
       return
     }
+    let delivery = ClickDelivery(module: module, payload: payload)
     DispatchQueue.main.async {
-      module.sendEvent(withName: notificationClickEvent, body: payload)
+      delivery.module.sendEvent(withName: notificationClickEvent, body: delivery.payload)
     }
   }
 
@@ -348,7 +361,25 @@ class DitoSdkModule: RCTEventEmitter {
       return
     }
 
-    Dito.unregisterDevice(token: token)
-    resolve(nil)
+    // Resolve só quando o SDK termina, como no Android (NOT-5648) e no Flutter iOS (NOT-5745).
+    // Na troca de marca o app descadastra o token com a chave anterior e logo depois chama
+    // `initialize` com a nova: o `await` no JS precisa esperar o envio, senão o descadastro
+    // sai com a chave nova e o token continua cadastrado na marca anterior.
+    //
+    // Sem rede, ou com um `identify` ainda em andamento, o SDK iOS (3.8.1) guarda o descadastro
+    // para reenvio e devolve `.savedLocally`, nunca erro: aqui isso é sucesso. Aparelho anônimo
+    // envia na hora. O `.failure` não acontece hoje e vira `NETWORK_ERROR`, o mesmo código do Android.
+    Dito.unregisterDevice(token: token) { outcome in
+      switch outcome {
+      case .success:
+        resolve(nil)
+      case .failure(let error):
+        reject(
+          "NETWORK_ERROR",
+          "Failed to unregister device token: \(error.localizedDescription)",
+          error
+        )
+      }
+    }
   }
 }
