@@ -1,3 +1,18 @@
+### Quebras
+
+- feat(react-native)!: iOS resolve o DitoSDK 3.8.1+ pelo SwiftPM e exige React Native 0.76 (NOT-5718) (13c9266)
+
+### Correções
+
+- fix(react-native): unregisterDeviceToken no iOS só resolve depois do envio (NOT-5718) (3e627d6)
+- fix(react-native): classe DitoSdkModule pública para o AppDelegate do app no iOS (NOT-5718) (d14e5cd)
+- fix(react-native): link do app acha o swiftCompatibility56 no Xcode 26 com Metal (NOT-5718) (3e0aa6d)
+
+### Outros
+
+- ci(react-native): lint volta a rodar e reprova o CI quando falha (NOT-5842) (ef991a3)
+- docs(react-native): piso RN 0.76 e Node 18 no README e no playbook (NOT-5718) (7686b04)
+
 ### Outros
 
 - chore(release): android 3.10.1 (bc6975a)
