@@ -47,7 +47,8 @@ jobs:
           exit 0
         fi
 
-        CODE_CHANGES=$(echo "$CHANGED_FILES" | grep -vE "(__tests__/|.*\.test\.(ts|tsx)$|.*\.spec\.(ts|tsx)$|\.github/workflows/react-native\.yml$)" | grep -E "\.(ts|tsx|js|jsx|json)$" || true)
+        # Testes contam: um PR que só mexe em __tests__ também precisa rodar o jest.
+        CODE_CHANGES=$(echo "$CHANGED_FILES" | grep -E "\.(ts|tsx|js|jsx|json)$" || true)
 
         if [ -n "$CODE_CHANGES" ] || echo "$CHANGED_FILES" | grep -q "\.github/workflows/react-native\.yml$"; then
           echo "has_changes=true" >> $GITHUB_OUTPUT
@@ -60,12 +61,14 @@ jobs:
       uses: actions/setup-node@v3
       with:
         node-version: '18'
+        cache: npm
+        cache-dependency-path: react-native/package-lock.json
 
     - name: Install dependencies
       if: steps.check-changes.outputs.has_changes == 'true'
       run: |
         cd react-native
-        npm install
+        npm ci
 
     - name: Lint
       if: steps.check-changes.outputs.has_changes == 'true'
@@ -77,13 +80,13 @@ jobs:
       if: steps.check-changes.outputs.has_changes == 'true'
       run: |
         cd react-native
-        npm test -- --coverage || echo "Tests not configured"
+        npm test -- --coverage
 
     - name: Type check
       if: steps.check-changes.outputs.has_changes == 'true'
       run: |
         cd react-native
-        npm run type-check || npx tsc --noEmit || echo "TypeScript not configured"
+        npm run type-check
 
     - name: Upload artifacts
       if: steps.check-changes.outputs.has_changes == 'true'

@@ -75,6 +75,7 @@ commit "test(flutter): dart" flutter/test/a_test.dart
 commit "test(flutter): android" flutter/android/src/test/A.kt
 commit "chore(react-native): exemplo" react-native/example/App.tsx
 commit "test(react-native): jest" react-native/__tests__/a.test.ts
+commit "ci(react-native): lockfile" react-native/package-lock.json
 commit "fix: só fora das SDKs" scripts/outro.sh README.md
 for sdk in $sdks; do
   check "$sdk: exemplo/testes/docs não geram versão" "" "$(analyze "$sdk")"

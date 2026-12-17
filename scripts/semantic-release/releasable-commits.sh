@@ -23,7 +23,9 @@ is_releasable() {
     "$project_dir"/docs/* | \
       android/example-app/* | ios/SampleApplication/* | flutter/sample_application/* | react-native/example/* | \
       android/dito-sdk/src/test/* | android/dito-sdk/src/androidTest/* | ios/DitoSDKTests/* | \
-      flutter/test/* | flutter/android/src/test/* | react-native/__tests__/*)
+      flutter/test/* | flutter/android/src/test/* | react-native/__tests__/* | \
+      react-native/package-lock.json)
+      # O package-lock.json do RN só fixa as dependências de dev do CI: o npm pack não o publica.
       return 1
       ;;
   esac
