@@ -265,8 +265,8 @@ final class TokenPingTests: XCTestCase {
         let mock = MockMobileIngestClient()
         let slow = SlowClient(mock)
 
-        async let first: Void = DitoNotification(client: slow).pingTokenIfStale()
-        async let second: Void = DitoNotification(client: slow).pingTokenIfStale()
+        async let first = DitoNotification(client: slow).pingTokenIfStale()
+        async let second = DitoNotification(client: slow).pingTokenIfStale()
         _ = await (first, second)
         await DitoNotification(client: slow).pingTokenIfStale()
 
