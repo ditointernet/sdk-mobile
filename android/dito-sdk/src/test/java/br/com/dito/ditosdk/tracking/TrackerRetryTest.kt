@@ -1042,8 +1042,8 @@ class TrackerRetryTest {
         advanceUntilIdle()
 
         val activities = setup.requests.map { it.activitiesList.single() }
-        assertThat(activities.map { it.hasTokenRegister() to it.hasTokenPing() })
-            .containsExactly(true to false, false to true).inOrder()
+        assertThat(activities.map { it.hasTokenRegister() to it.hasTokenPing() }).containsExactly(true to false)
+        assertThat(activities.single().tokenRegister.token).isEqualTo("token123")
     }
 
     @Test
@@ -1123,6 +1123,8 @@ class TrackerRetryTest {
         val setup = tokenSetup(pingLatency = 100)
         setup.tracker.registerToken("T1")
         advanceUntilIdle()
+        // Confirmação vencida: só assim o mesmo token sai de novo, como ping.
+        AnonymousState(context).let { it.setConfirmed(it.confirmedUserId, it.confirmedToken, at = 1L) }
         setup.offline.identify(Identify("user123"), send = false)
         setup.tracker.registerToken("T1") { status, _ -> results += status }
         advanceTimeBy(10)

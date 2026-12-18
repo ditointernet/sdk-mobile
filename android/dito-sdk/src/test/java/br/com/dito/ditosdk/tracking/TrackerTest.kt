@@ -53,6 +53,7 @@ class TrackerTest {
     private lateinit var tracker: Tracker
     private lateinit var trackerOffline: TrackerOffline
     private lateinit var mockClient: MobileIngestClientInterface
+    private var clock = 1_000_000_000_000L
 
     @Before
     fun setup() {
@@ -63,7 +64,7 @@ class TrackerTest {
         mockClient = mockk<MobileIngestClientInterface>(relaxed = true)
         coEvery { mockClient.activity(any()) } returns Api.Response.getDefaultInstance()
         val mapper = ActivityMapper(context)
-        tracker = Tracker(trackerOffline, mockClient, mapper, AnonymousState(context), scope = testScope)
+        tracker = Tracker(trackerOffline, mockClient, mapper, AnonymousState(context), scope = testScope, now = { clock })
     }
 
     @After
@@ -141,18 +142,45 @@ class TrackerTest {
     }
 
     @Test
-    fun `registerToken of a token already confirmed for the user should go as ping`() = testScope.runTest {
-        val requests = anonymousDevice()
-        tracker.id = "user123"
-        tracker.registerToken("token123")
+    fun `registerToken of a token confirmed for the user up to 7 days ago should send nothing`() = testScope.runTest {
+        val requests = confirmedToken("user123")
+        val confirmedAt = clock
+        clock += TOKEN_PING_INTERVAL_MS
+        var status: Tracker.OperationStatus? = null
+
+        tracker.registerToken("token123") { s, _ -> status = s }
+
         advanceUntilIdle()
+        assertThat(requests).isEmpty()
+        assertThat(status).isEqualTo(Tracker.OperationStatus.SENT)
+        assertThat(AnonymousState(context).confirmedAt).isEqualTo(confirmedAt)
+    }
+
+    @Test
+    fun `registerToken of a token confirmed for the user more than 7 days ago should go as ping`() = testScope.runTest {
+        val requests = confirmedToken("user123")
+        clock += TOKEN_PING_INTERVAL_MS + 1
 
         tracker.registerToken("token123")
 
         advanceUntilIdle()
-        assertThat(requests.map { it.activitiesList.single() }.map { it.hasTokenRegister() to it.hasTokenPing() })
-            .containsExactly(true to false, false to true).inOrder()
-        assertThat(requests.last().activitiesList.single().tokenPing.token).isEqualTo("token123")
+        val ping = requests.single()
+        assertThat(ping.userId).isEqualTo("user123")
+        assertThat(ping.activitiesList.single().hasTokenRegister()).isFalse()
+        assertThat(ping.activitiesList.single().tokenPing.token).isEqualTo("token123")
+        assertThat(AnonymousState(context).confirmedAt).isEqualTo(clock)
+    }
+
+    @Test
+    fun `registerToken of a confirmed token with the date in the future should go as ping`() = testScope.runTest {
+        val requests = confirmedToken("user123")
+        clock -= 1
+
+        tracker.registerToken("token123")
+
+        advanceUntilIdle()
+        assertThat(requests.single().activitiesList.single().tokenPing.token).isEqualTo("token123")
+        assertThat(AnonymousState(context).confirmedAt).isEqualTo(clock)
     }
 
     @Test
@@ -1328,6 +1356,273 @@ class TrackerTest {
 
         coVerify { mockClient.activity(any()) }
         verify(exactly = 0) { retry.uploadEventsAfterLiveSuccess() }
+    }
+
+    @Test
+    fun `token confirmed more than 7 days ago should be pinged once and renew the date`() = testScope.runTest {
+        val requests = confirmedToken("user123")
+        clock += TOKEN_PING_INTERVAL_MS + 1
+
+        tracker.pingTokenIfStale()
+
+        advanceUntilIdle()
+        val ping = requests.single()
+        assertThat(ping.userId).isEqualTo("user123")
+        assertThat(ping.device.token).isEqualTo("token123")
+        assertThat(ping.activitiesList.single().hasTokenRegister()).isFalse()
+        assertThat(ping.activitiesList.single().tokenPing.token).isEqualTo("token123")
+        assertThat(AnonymousState(context).confirmedAt).isEqualTo(clock)
+    }
+
+    @Test
+    fun `token confirmed up to exactly 7 days ago should not be pinged`() = testScope.runTest {
+        val requests = confirmedToken("user123")
+        val confirmedAt = clock
+
+        clock += TOKEN_PING_INTERVAL_MS - 1
+        tracker.pingTokenIfStale()
+        advanceUntilIdle()
+        clock += 1
+        tracker.pingTokenIfStale()
+        advanceUntilIdle()
+        assertThat(requests).isEmpty()
+        assertThat(AnonymousState(context).confirmedAt).isEqualTo(confirmedAt)
+
+        clock += 1
+        tracker.pingTokenIfStale()
+        advanceUntilIdle()
+        assertThat(requests.single().activitiesList.single().tokenPing.token).isEqualTo("token123")
+    }
+
+    @Test
+    fun `anonymous token confirmed more than 7 days ago should be pinged through the anonymous path`() =
+        testScope.runTest {
+            val requests = confirmedToken(null)
+            clock += TOKEN_PING_INTERVAL_MS + 1
+
+            tracker.pingTokenIfStale()
+
+            advanceUntilIdle()
+            val ping = requests.single()
+            assertThat(ping.userId).isEmpty()
+            assertThat(ping.device.token).isEqualTo("token123")
+            assertThat(ping.activitiesList.single().tokenPing.token).isEqualTo("token123")
+            assertThat(AnonymousState(context).confirmedAt).isEqualTo(clock)
+        }
+
+    @Test
+    fun `token date in the future should count as stale, ping and be written again`() = testScope.runTest {
+        val requests = confirmedToken("user123")
+        clock -= 24 * 60 * 60 * 1000L
+
+        tracker.pingTokenIfStale()
+
+        advanceUntilIdle()
+        assertThat(requests.single().userId).isEqualTo("user123")
+        assertThat(requests.single().activitiesList.single().tokenPing.token).isEqualTo("token123")
+        assertThat(AnonymousState(context).confirmedAt).isEqualTo(clock)
+    }
+
+    @Test
+    fun `unregisterToken during a ping in flight should go after it and stop the next ping`() = testScope.runTest {
+        val requests = confirmedToken("user123")
+        clock += TOKEN_PING_INTERVAL_MS + 1
+        val gate = CompletableDeferred<Unit>()
+        coEvery { mockClient.activity(capture(requests)) } coAnswers {
+            if (requests.size == 1) gate.await()
+            Api.Response.getDefaultInstance()
+        }
+
+        tracker.pingTokenIfStale()
+        runCurrent()
+        tracker.unregisterToken("token123")
+        runCurrent()
+        assertThat(requests).hasSize(1)
+        gate.complete(Unit)
+        advanceUntilIdle()
+
+        assertThat(requests.map { r -> r.activitiesList.single().let { it.hasTokenPing() to it.hasTokenUnregister() } })
+            .containsExactly(true to false, false to true).inOrder()
+        assertThat(requests.last().activitiesList.single().tokenUnregister.token).isEqualTo("token123")
+        clock += TOKEN_PING_INTERVAL_MS + 1
+        tracker.pingTokenIfStale()
+        advanceUntilIdle()
+        assertThat(requests).hasSize(2)
+    }
+
+    @Test
+    fun `stale check without a token should not ping`() = testScope.runTest {
+        val requests = anonymousDevice()
+        tracker.id = "user123"
+        clock += TOKEN_PING_INTERVAL_MS + 1
+
+        tracker.pingTokenIfStale()
+
+        advanceUntilIdle()
+        assertThat(requests).isEmpty()
+    }
+
+    @Test
+    fun `stale check with a token other than the confirmed one should not ping`() = testScope.runTest {
+        val requests = confirmedToken("user123")
+        AnonymousState(context).lastToken = "token456"
+        clock += TOKEN_PING_INTERVAL_MS + 1
+
+        tracker.pingTokenIfStale()
+
+        advanceUntilIdle()
+        assertThat(requests).isEmpty()
+    }
+
+    @Test
+    fun `stale check of a token confirmed for another user should not ping`() = testScope.runTest {
+        val requests = confirmedToken("user123")
+        tracker.id = "u2"
+        clock += TOKEN_PING_INTERVAL_MS + 1
+
+        tracker.pingTokenIfStale()
+
+        advanceUntilIdle()
+        assertThat(requests).isEmpty()
+    }
+
+    @Test
+    fun `confirmation from before the date existed should ping once`() = testScope.runTest {
+        val requests = anonymousDevice()
+        context.getSharedPreferences("dito-anonymous", Context.MODE_PRIVATE).edit()
+            .putString("last_push_token", "token123")
+            .putString("confirmed_register_user_id", "user123")
+            .putString("confirmed_register_token", "token123")
+            .commit()
+        tracker.id = "user123"
+
+        tracker.pingTokenIfStale()
+        advanceUntilIdle()
+        tracker.pingTokenIfStale()
+        advanceUntilIdle()
+
+        assertThat(requests.single().activitiesList.single().tokenPing.token).isEqualTo("token123")
+        assertThat(AnonymousState(context).confirmedAt).isEqualTo(clock)
+    }
+
+    @Test
+    fun `old anonymous token without confirmation should not ping`() = testScope.runTest {
+        val requests = anonymousDevice()
+        AnonymousState(context).lastToken = "token123"
+
+        tracker.pingTokenIfStale()
+
+        advanceUntilIdle()
+        assertThat(requests).isEmpty()
+    }
+
+    @Test
+    fun `failed ping should keep the date and be retried on the next check`() = testScope.runTest {
+        val requests = confirmedToken("user123")
+        val confirmedAt = clock
+        clock += TOKEN_PING_INTERVAL_MS + 1
+        coEvery { mockClient.activity(any()) } throws Exception("Network error")
+
+        tracker.pingTokenIfStale()
+        advanceUntilIdle()
+        assertThat(AnonymousState(context).confirmedAt).isEqualTo(confirmedAt)
+        verify(exactly = 0) { trackerOffline.event(any(), any(), any(), any(), any(), any()) }
+
+        coEvery { mockClient.activity(capture(requests)) } returns Api.Response.getDefaultInstance()
+        tracker.pingTokenIfStale()
+        advanceUntilIdle()
+        assertThat(requests.single().activitiesList.single().tokenPing.token).isEqualTo("token123")
+        assertThat(AnonymousState(context).confirmedAt).isEqualTo(clock)
+    }
+
+    @Test
+    fun `concurrent stale checks should send a single ping`() = testScope.runTest {
+        val requests = confirmedToken("user123")
+        clock += TOKEN_PING_INTERVAL_MS + 1
+
+        tracker.pingTokenIfStale()
+        tracker.pingTokenIfStale()
+
+        advanceUntilIdle()
+        assertThat(requests.single().activitiesList.single().tokenPing.token).isEqualTo("token123")
+    }
+
+    @Test
+    fun `logout should clear the token date and stop the ping`() = testScope.runTest {
+        val requests = confirmedToken("user123")
+        tracker.logout()
+        advanceUntilIdle()
+        assertThat(AnonymousState(context).confirmedAt).isEqualTo(0L)
+        clock += TOKEN_PING_INTERVAL_MS + 1
+
+        tracker.pingTokenIfStale()
+
+        advanceUntilIdle()
+        assertThat(requests).isEmpty()
+    }
+
+    @Test
+    fun `unregisterToken should clear the token date and stop the ping`() = testScope.runTest {
+        val requests = confirmedToken("user123")
+        tracker.unregisterToken("token123")
+        advanceUntilIdle()
+        requests.clear()
+        assertThat(AnonymousState(context).confirmedAt).isEqualTo(0L)
+        clock += TOKEN_PING_INTERVAL_MS + 1
+
+        tracker.pingTokenIfStale()
+
+        advanceUntilIdle()
+        assertThat(requests).isEmpty()
+    }
+
+    @Test
+    fun `registerToken of the same anonymous token should send nothing within 7 days`() = testScope.runTest {
+        val requests = confirmedToken(null)
+        clock += TOKEN_PING_INTERVAL_MS
+
+        tracker.registerToken("token123")
+
+        advanceUntilIdle()
+        assertThat(requests).isEmpty()
+    }
+
+    @Test
+    fun `registerToken of the same anonymous token after 7 days should go as ping`() = testScope.runTest {
+        val requests = confirmedToken(null)
+        clock += TOKEN_PING_INTERVAL_MS + 1
+
+        tracker.registerToken("token123")
+
+        advanceUntilIdle()
+        val ping = requests.single()
+        assertThat(ping.userId).isEmpty()
+        assertThat(ping.activitiesList.single().tokenPing.token).isEqualTo("token123")
+        assertThat(AnonymousState(context).confirmedAt).isEqualTo(clock)
+    }
+
+    @Test
+    fun `anonymous confirmation should not count as confirmed for a user who logs in`() = testScope.runTest {
+        val requests = confirmedToken(null)
+
+        tracker.identify(Identify("user123"), null)
+
+        advanceUntilIdle()
+        assertThat(requests.last().userId).isEqualTo("user123")
+        assertThat(requests.last().activitiesList.single().tokenRegister.token).isEqualTo("token123")
+    }
+
+    /** Token confirmado agora em [clock] para [userId] (null = anônimo); devolve os requests a partir daqui. */
+    private fun TestScope.confirmedToken(userId: String?): MutableList<Api.Request> {
+        val requests = anonymousDevice()
+        tracker.id = userId
+        tracker.registerToken("token123")
+        advanceUntilIdle()
+        val state = AnonymousState(context)
+        assertThat(listOf(state.confirmedUserId, state.confirmedToken)).containsExactly(userId, "token123").inOrder()
+        assertThat(state.confirmedAt).isEqualTo(clock)
+        requests.clear()
+        return requests
     }
 
     private fun mockRetry(): TrackerRetry = mockk<TrackerRetry>(relaxed = true).also { tracker.setTrackerRetry(it) }
