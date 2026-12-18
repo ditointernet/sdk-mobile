@@ -155,6 +155,7 @@ public class Dito {
     Dito.appSecret = data.base64EncodedString()
     Dito.signature = appSecret.sha1
     shared.configure()
+    pingTokenIfStale()
   }
 
   public static func configure(apiKey: String, bundleId: String) {
@@ -162,6 +163,13 @@ public class Dito {
     Dito.apiKey = apiKey
     Dito.bundleId = bundleId
     shared.configure()
+    pingTokenIfStale()
+  }
+
+  static func pingTokenIfStale() {
+    Task {
+      await DitoNotification().pingTokenIfStale()
+    }
   }
 
   nonisolated public static func sha1(for email: String) -> String {
@@ -642,6 +650,7 @@ extension Dito {
   @objc func applicationWillEnterForeground(_ note: Notification) {
     guard reachability.connection != .unavailable else { return }
     retry.loadOffline()
+    Dito.pingTokenIfStale()
   }
 
   @objc func reachabilityChanged(_ note: Notification) {

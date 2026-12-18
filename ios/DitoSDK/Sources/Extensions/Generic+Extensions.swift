@@ -9,6 +9,7 @@ extension UserDefaults {
     static let notificationRegisterKey = "notificationRegister"
     static let lastPushToken = "lastPushToken"
     static let lastUserTokenRegister = "lastUserTokenRegister"
+    static let lastTokenConfirmedAt = "lastTokenConfirmedAt"
     static let anonymousIdentifyMark = "anonymousIdentifyMark"
   }
 
@@ -129,13 +130,23 @@ extension UserDefaults {
     }
   }
 
-  /// ["user_id", "token"] of the last register confirmed with a logged-in user.
+  /// Last token register or ping confirmed: ["user_id", "token"] for a logged-in user, ["anonymous", "token"] without one.
   class var lastUserTokenRegister: [String: String]? {
     get {
       UserDefaults.standard.dictionary(forKey: Keys.lastUserTokenRegister) as? [String: String]
     }
     set {
       UserDefaults.standard.set(newValue, forKey: Keys.lastUserTokenRegister)
+    }
+  }
+
+  /// When `lastUserTokenRegister` was last confirmed; nil for confirmations stored by older SDK versions.
+  class var lastTokenConfirmedAt: Date? {
+    get {
+      UserDefaults.standard.object(forKey: Keys.lastTokenConfirmedAt) as? Date
+    }
+    set {
+      UserDefaults.standard.set(newValue, forKey: Keys.lastTokenConfirmedAt)
     }
   }
 
@@ -151,6 +162,7 @@ extension UserDefaults {
   class func clearIdentityState() {
     identify = nil
     lastUserTokenRegister = nil
+    lastTokenConfirmedAt = nil
     savingState = -1
   }
 }

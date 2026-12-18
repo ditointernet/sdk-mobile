@@ -427,6 +427,7 @@ func userDidLogout() {
 - Remove os dados locais salvos por `identify`
 - Remove a identidade local usada por `track`
 - Não remove a configuração da SDK, opções de notificação, inbox de notificações ou token remoto de push
+- Esquece o token confirmado: o próximo envio do token, anônimo ou com o usuário do próximo `identify`, sai como cadastro
 
 ---
 
@@ -501,6 +502,8 @@ Messaging.messaging().token { token, error in
 **Notas**:
 - Deve ser chamado após obter o token FCM do Firebase
 - O token deve ser atualizado sempre que o Firebase gerar um novo token
+- Token já confirmado para a mesma identidade (o mesmo usuário ou, sem `identify`, o mesmo aparelho anônimo) não gera novo cadastro: reabrir o app não gera outro `assinou-mobile-push` no perfil. Se a confirmação tem até 7 dias, nada é enviado e o callback recebe `.sent`. Se tem mais de 7 dias, ou a data dela está no futuro (relógio do aparelho atrasado), a SDK envia um ping do token; se o ping falhar, ele não entra na fila offline e o callback recebe `.savedLocally`. Token novo, outro usuário, a troca entre anônimo e usuário e o login depois do `logout` saem como cadastro
+- Renovação periódica: no `configure` e, com rede, quando o app volta ao primeiro plano ou o aparelho é desbloqueado pela primeira vez, a SDK faz a mesma checagem para o último token registrado e envia o ping quando a confirmação para a identidade atual tem mais de 7 dias, está no futuro ou, com usuário identificado, foi gravada por uma versão anterior da SDK, que não guardava a data. Com `identify` pendente, nada sai. Um ping que falha não entra na fila offline: o próximo desses momentos tenta de novo. Só um ping sai por vez; um `registerDevice` ou outro gatilho durante o envio aguarda o mesmo ping, e um `unregisterDevice` só é enviado depois dele
 
 ---
 

@@ -56,8 +56,10 @@ class TestHelpers {
 
         UserDefaults.lastPushToken = nil
         UserDefaults.lastUserTokenRegister = nil
+        UserDefaults.lastTokenConfirmedAt = nil
         UserDefaults.anonymousIdentifyMark = nil
         #if DEBUG
+        DitoNotification.wallNow = Date.init
         DeviceIdProvider.resetForTests()
         // The test simulator has no Keychain access, and no request leaves without a device_id.
         DeviceIdProvider.copyMatching = { _, result in

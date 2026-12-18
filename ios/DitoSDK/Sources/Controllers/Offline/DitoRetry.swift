@@ -518,10 +518,12 @@ class DitoRetry {
         do {
             try await send([activity], owner: owner)
             notificationReadOffline.deleteRegister(ifMatching: notificationRegister)
-            if case .user(let userId) = owner, identifyOffline.identityState == .identified(userId),
-               UserDefaults.lastPushToken == registerRequest.token {
-                UserDefaults.lastUserTokenRegister = ["user_id": userId, "token": registerRequest.token]
+            let sentAs: DitoIdentityState
+            switch owner {
+            case .anonymous: sentAs = .anonymous
+            case .user(let userId): sentAs = .identified(userId)
             }
+            DitoNotification.markConfirmed(token: registerRequest.token, sentAs: sentAs, current: identifyOffline.identityState)
             DitoLogger.information("✅ [RETRY] Token registrado")
         } catch {
             notificationReadOffline.updateRegister(ifMatching: notificationRegister, retry: notificationRegister.retry + 1)
