@@ -26,6 +26,7 @@ import java.util.Date
 import java.util.UUID
 
 internal const val PUSH_RECEIVE_EVENT = "receive-android-notification"
+internal const val TOKEN_PING_INTERVAL_MS = 7 * 24 * 60 * 60 * 1000L
 
 internal class Tracker(
     private val trackerOffline: TrackerOffline,
@@ -36,6 +37,7 @@ internal class Tracker(
     private val scope: CoroutineScope = CoroutineScope(Dispatchers.IO + SupervisorJob()),
     /** Chave que o client deste Tracker usa, do manifest ou do código. Vai em cada linha que entra na fila. */
     private val activeCredential: StoredCredential? = null,
+    private val now: () -> Long = System::currentTimeMillis,
 ) {
 
     @Volatile
@@ -227,10 +229,10 @@ internal class Tracker(
         val identify = mapper.mapIdentify(mapper.fromIdentifyOff(pending))
         client.activity(mapper.buildRequest(userId, listOf(identify) + activities, token))
         markIdentifySent(pending)
-        // Como no reenvio do identify pela fila. Register ou ping neste request vêm do registerFor, que
-        // segura o tokenNetwork (não reentrante); token trocado no meio sai pelo próprio registerToken e
+        // Como no reenvio do identify pela fila. Register, ping ou unregister neste request seguram o
+        // tokenNetwork (não reentrante); token trocado no meio sai pelo próprio registerToken e
         // um login no meio, pelo identify().
-        if (id == userId && activities.none { it.hasTokenRegister() || it.hasTokenPing() }) registerLastToken(userId)
+        if (id == userId && activities.none { it.hasTokenRegister() || it.hasTokenPing() || it.hasTokenUnregister() }) registerLastToken(userId)
     }
 
     private suspend fun sendWithOtherKey(
@@ -283,17 +285,48 @@ internal class Tracker(
         }
     }
 
-    // Token já confirmado para o usuário vai como ping: o register gera outro "assinou-mobile-push" no perfil.
-    private suspend fun registerFor(userId: String, token: String) = tokenNetwork.withLock {
+    // Token já confirmado para o usuário (null = anônimo) não vai como register: o register gera outro
+    // "assinou-mobile-push" no perfil. Só sai, como ping, depois de [TOKEN_PING_INTERVAL_MS].
+    private suspend fun registerFor(userId: String?, token: String) = tokenNetwork.withLock {
+        if (isConfirmed(userId, token)) pingIfStale(userId, token) else sendToken(userId, token, mapper.mapTokenRegister(token))
+    }
+
+    /** Ping do token confirmado há mais de [TOKEN_PING_INTERVAL_MS]. Falha não vai para a fila: tenta no próximo gatilho. */
+    fun pingTokenIfStale() {
+        scope.launch {
+            try {
+                identifyLoad.join()
+                tokenNetwork.withLock {
+                    val userId = id
+                    val token = anonymousState.lastToken ?: return@launch
+                    if (isConfirmed(userId, token)) pingIfStale(userId, token)
+                }
+            } catch (e: Exception) {
+                Log.e("Tracker", "Falha ao renovar o token.", e)
+            }
+        }
+    }
+
+    private fun isConfirmed(userId: String?, token: String) =
+        anonymousState.confirmedUserId == userId && anonymousState.confirmedToken == token
+
+    // Só com o tokenNetwork.
+    private suspend fun pingIfStale(userId: String?, token: String) {
+        val confirmedAt = anonymousState.confirmedAt
+        // Data no futuro: o relógio voltou; sem isto o ping travaria até alcançá-la.
+        val fresh = confirmedAt <= now() && now() - confirmedAt <= TOKEN_PING_INTERVAL_MS
+        if (!fresh) sendToken(userId, token, mapper.mapTokenPing(token))
+    }
+
+    // Só com o tokenNetwork.
+    private suspend fun sendToken(userId: String?, token: String, activity: Api.Activity) {
         val session = synchronized(idLock) { logouts }
-        val confirmed = anonymousState.confirmedUserId == userId && anonymousState.confirmedToken == token
-        val activity = if (confirmed) mapper.mapTokenPing(token) else mapper.mapTokenRegister(token)
         send(userId, listOf(activity), token)
         // Um unregisterToken() ou logout() concorrente não pode ser desfeito pela confirmação.
         tokenState.withLock {
             synchronized(idLock) {
                 if (!closed && logouts == session && id == userId && anonymousState.lastToken == token) {
-                    anonymousState.setConfirmed(userId, token)
+                    anonymousState.setConfirmed(userId, token, now())
                 }
             }
         }
@@ -321,7 +354,7 @@ internal class Tracker(
                 val userId = awaitId()
                 anonymousState.lastToken = token
                 try {
-                    if (userId == null) send(null, listOf(mapper.mapTokenRegister(token)), token) else registerFor(userId, token)
+                    registerFor(userId, token)
                 } finally {
                     // Um identify() que terminou antes de lastToken ser gravado não reenviou este token.
                     if (userId == null) id?.let { registerLastToken(it) }
@@ -341,11 +374,14 @@ internal class Tracker(
             try {
                 val userId = awaitId()
                 mapper.requireDeviceId()
-                tokenState.withLock {
-                    if (anonymousState.lastToken == token) anonymousState.lastToken = null
-                    if (anonymousState.confirmedToken == token) anonymousState.setConfirmed(null, null)
+                // No tokenNetwork: um ping em voo chega antes deste unregister e não reativa o token.
+                tokenNetwork.withLock {
+                    tokenState.withLock {
+                        if (anonymousState.lastToken == token) anonymousState.lastToken = null
+                        if (anonymousState.confirmedToken == token) anonymousState.setConfirmed(null, null)
+                    }
+                    send(userId, listOf(mapper.mapTokenUnregister(token)), token)
                 }
-                send(userId, listOf(mapper.mapTokenUnregister(token)), token)
                 callback?.invoke(OperationStatus.SENT, null)
             } catch (e: Exception) {
                 Log.e("Tracker", e.message, e)

@@ -1,5 +1,6 @@
 package br.com.dito.ditosdk
 
+import android.app.Activity
 import android.content.Context
 import android.content.pm.ApplicationInfo
 import android.content.pm.PackageManager
@@ -7,6 +8,7 @@ import android.provider.Settings
 import androidx.test.core.app.ApplicationProvider
 import br.com.dito.ditosdk.service.MobileIngestClient
 import br.com.dito.ditosdk.tracking.AnonymousState
+import br.com.dito.ditosdk.tracking.Tracker
 import br.com.dito.ditosdk.tracking.TrackerRetry
 import br.com.dito.ditosdk.utils.DitoSDKUtils
 import com.google.common.truth.Truth.assertThat
@@ -17,6 +19,7 @@ import org.junit.After
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
+import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.CyclicBarrier
@@ -49,6 +52,7 @@ class DitoTest {
         setField("hibridMode", "")
         setField("trackerSignature", null)
         setField("trackerSettings", null)
+        setField("foregroundTrigger", null)
     }
 
     private fun setField(fieldName: String, value: Any?) {
@@ -448,6 +452,32 @@ class DitoTest {
     }
 
     @Test
+    fun `init with the same credentials checks the stale token`() {
+        Dito.init(manifestContext(apiKey = "key", apiSecret = "secret"), null)
+        val tracker = mockk<Tracker>(relaxed = true)
+        setField("tracker", tracker)
+        setField("trackerRetry", mockk<TrackerRetry>(relaxed = true))
+
+        Dito.init(manifestContext(apiKey = "key", apiSecret = "secret"), null)
+
+        verify(exactly = 1) { tracker.pingTokenIfStale() }
+    }
+
+    @Test
+    fun `app coming to the foreground checks the stale token once`() {
+        Dito.init(context, "brand-a-key")
+        val tracker = mockk<Tracker>(relaxed = true)
+        setField("tracker", tracker)
+
+        val first = Robolectric.buildActivity(Activity::class.java).setup()
+        Robolectric.buildActivity(Activity::class.java).setup()
+
+        verify(exactly = 1) { tracker.pingTokenIfStale() }
+        first.pause().stop()
+        verify(exactly = 1) { tracker.pingTokenIfStale() }
+    }
+
+    @Test
     fun `clearStoredCredential erases the stored credential and the confirmed user`() {
         DitoCredentialStore.save(context, StoredCredential("brand-a-key", ""))
         val state = AnonymousState(context)
@@ -462,6 +492,17 @@ class DitoTest {
             .containsExactly(null, null, null, null)
         Dito.initInBackground(context)
         assertThat(currentSignature()).isNull()
+    }
+
+    @Test
+    fun `clearStoredCredential erases the token date`() {
+        DitoCredentialStore.save(context, StoredCredential("brand-a-key", ""))
+        val state = AnonymousState(context)
+        state.setConfirmed("seller-x", "token-1", at = 123L)
+
+        Dito.clearStoredCredential(context)
+
+        assertThat(state.confirmedAt).isEqualTo(0L)
     }
 
     private fun activeCredentialOfCurrentTracker(): StoredCredential? {

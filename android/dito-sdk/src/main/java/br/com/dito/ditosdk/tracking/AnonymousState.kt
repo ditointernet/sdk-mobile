@@ -19,12 +19,20 @@ internal class AnonymousState(context: Context) {
         get() = prefs.getString(KEY_IDENTIFIED_USER_ID, null)
         set(value) = prefs.edit().putString(KEY_IDENTIFIED_USER_ID, value).apply()
 
+    // null com confirmedToken preenchido: token confirmado no aparelho anônimo.
     val confirmedUserId: String? get() = prefs.getString(KEY_CONFIRMED_USER_ID, null)
 
     val confirmedToken: String? get() = prefs.getString(KEY_CONFIRMED_TOKEN, null)
 
-    fun setConfirmed(userId: String?, token: String?) {
-        prefs.edit().putString(KEY_CONFIRMED_USER_ID, userId).putString(KEY_CONFIRMED_TOKEN, token).apply()
+    // Epoch ms do último register/ping confirmado; 0 na confirmação de antes desta chave existir.
+    val confirmedAt: Long get() = prefs.getLong(KEY_LAST_REGISTERED_AT, 0L)
+
+    fun setConfirmed(userId: String?, token: String?, at: Long = 0L) {
+        prefs.edit()
+            .putString(KEY_CONFIRMED_USER_ID, userId)
+            .putString(KEY_CONFIRMED_TOKEN, token)
+            .putLong(KEY_LAST_REGISTERED_AT, at)
+            .apply()
     }
 
     private companion object {
@@ -33,5 +41,6 @@ internal class AnonymousState(context: Context) {
         const val KEY_CONFIRMED_USER_ID = "confirmed_register_user_id"
         const val KEY_CONFIRMED_TOKEN = "confirmed_register_token"
         const val KEY_IDENTIFIED_USER_ID = "identified_user_id"
+        const val KEY_LAST_REGISTERED_AT = "last_registered_at"
     }
 }
