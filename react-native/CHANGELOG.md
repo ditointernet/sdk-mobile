@@ -1,3 +1,7 @@
+### Outros
+
+- chore(release): android 3.11.0 (09dba0a)
+
 ### Quebras
 
 - feat(react-native)!: iOS resolve o DitoSDK 3.8.1+ pelo SwiftPM e exige React Native 0.76 (NOT-5718) (13c9266)
