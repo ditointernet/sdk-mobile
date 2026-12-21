@@ -1,3 +1,7 @@
+### Outros
+
+- chore(release): android 3.11.0 (09dba0a)
+
 ### Funcionalidades
 
 - feat(flutter): suporte a Swift Package Manager no iOS (NOT-5672) (44bf94c)
