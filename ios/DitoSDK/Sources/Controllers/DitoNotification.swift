@@ -72,6 +72,7 @@ class DitoNotification {
         }
         if UserDefaults.lastUserTokenRegister?["token"] == token {
             UserDefaults.lastUserTokenRegister = nil
+            UserDefaults.lastTokenConfirmedAt = nil
         }
 
         if notificationOffline.isSaving {
@@ -106,6 +107,81 @@ class DitoNotification {
         json?.convertToObject(type: DitoTokenRequest.self)?.token
     }
 
+    #if DEBUG
+    static var wallNow: () -> Date = Date.init
+    #else
+    static let wallNow: () -> Date = Date.init
+    #endif
+    static let pingInterval: TimeInterval = 7 * 24 * 60 * 60
+    private static let pingLock = NSLock()
+    private static var pingTask: Task<Bool, Never>?
+
+    /// The value stored in `lastUserTokenRegister` once `token` is confirmed for `state`; nil while pending.
+    static func confirmation(of token: String, for state: DitoIdentityState) -> [String: String]? {
+        switch state {
+        case .identified(let userId):
+            return ["user_id": userId, "token": token]
+        case .anonymous:
+            return ["anonymous": "true", "token": token]
+        case .pending:
+            return nil
+        }
+    }
+
+    /// Records the send only if the identity and the last token are still the ones it was sent for.
+    static func markConfirmed(token: String, sentAs state: DitoIdentityState, current: DitoIdentityState) {
+        guard current == state, UserDefaults.lastPushToken == token,
+              let confirmation = confirmation(of: token, for: state) else { return }
+        UserDefaults.lastUserTokenRegister = confirmation
+        UserDefaults.lastTokenConfirmedAt = wallNow()
+    }
+
+    /// Pings the last token when its confirmation for the current identity is older than `pingInterval`, or dated
+    /// in the future (clock set back); joins a ping already in flight. False only when the ping failed: a failure
+    /// is not queued, the next call tries again.
+    @discardableResult
+    func pingTokenIfStale() async -> Bool {
+        let task = DitoNotification.pingLock.withLock { () -> Task<Bool, Never>? in
+            if let running = DitoNotification.pingTask { return running }
+            guard let token = UserDefaults.lastPushToken else { return nil }
+            let state = notificationOffline.identityState
+            guard let confirmation = DitoNotification.confirmation(of: token, for: state),
+                  UserDefaults.lastUserTokenRegister == confirmation else { return nil }
+            if let confirmedAt = UserDefaults.lastTokenConfirmedAt,
+               (0...DitoNotification.pingInterval).contains(DitoNotification.wallNow().timeIntervalSince(confirmedAt)) {
+                return nil
+            }
+            let ping = Task { await self.sendPing(token: token, as: state) }
+            DitoNotification.pingTask = ping
+            return ping
+        }
+        return await task?.value ?? true
+    }
+
+    /// An unregister sent while a ping is in flight could reach the ingest first and be undone by the ping.
+    private static func waitForPing() async {
+        let ping = pingLock.withLock { pingTask }
+        _ = await ping?.value
+    }
+
+    private func sendPing(token: String, as state: DitoIdentityState) async -> Bool {
+        defer { DitoNotification.pingLock.withLock { DitoNotification.pingTask = nil } }
+        let activity = mapper.mapTokenPing(makeTokenRequest(token: token))
+        do {
+            if case .identified(let userId) = state {
+                try await client.activity(mapper.buildRequest(userId: userId, activities: [activity]))
+            } else {
+                try await client.sendAnonymous([activity], mapper: mapper)
+            }
+            Self.markConfirmed(token: token, sentAs: state, current: notificationOffline.identityState)
+            DitoLogger.information("✅ [TOKEN PING] Sucesso")
+            return true
+        } catch {
+            DitoLogger.error(error.localizedDescription)
+            return false
+        }
+    }
+
     private func processToken(
         token: String,
         isRegister: Bool,
@@ -129,15 +205,25 @@ class DitoNotification {
             return
         }
         Task {
+            // Already registered for this identity: a register adds another subscription event, so only a stale
+            // confirmation is renewed, by a ping.
+            if isRegister, UserDefaults.lastUserTokenRegister == DitoNotification.confirmation(of: token, for: state) {
+                let pinged = await pingTokenIfStale()
+                completion?(.success(pinged ? .sent : .savedLocally))
+                return
+            }
+            if !isRegister {
+                await DitoNotification.waitForPing()
+            }
             let activity = mapper.mapFromTokenRequest(tokenRequest, isRegister: isRegister)
             do {
                 if case .identified(let userId) = state {
                     try await client.activity(mapper.buildRequest(userId: userId, activities: [activity]))
-                    if isRegister, notificationOffline.identityState == state, UserDefaults.lastPushToken == token {
-                        UserDefaults.lastUserTokenRegister = ["user_id": userId, "token": token]
-                    }
                 } else {
                     try await client.sendAnonymous([activity], mapper: mapper)
+                }
+                if isRegister {
+                    DitoNotification.markConfirmed(token: token, sentAs: state, current: notificationOffline.identityState)
                 }
                 if isRegister, let pending = notificationOffline.getNotificationRegister {
                     let pendingToken = DitoNotification.token(of: pending.json)

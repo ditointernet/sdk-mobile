@@ -88,6 +88,18 @@ struct ActivityMapper {
         return activity
     }
 
+    func mapTokenPing(_ req: DitoTokenRequest) -> Mobileingest_V1_Activity {
+        var activity = Mobileingest_V1_Activity()
+        activity.id = UUID().uuidString
+        activity.type = .activityRegister
+        activity.timestamp = nowTimestamp()
+        var ping = Mobileingest_V1_Activity.TokenPingActivity()
+        ping.token = req.token
+        ping.provider = .providerFcm
+        activity.tokenPing = ping
+        return activity
+    }
+
     func mapFromNotificationOpen(_ req: DitoNotificationOpenRequest) -> Mobileingest_V1_Activity {
         buildPushClickActivity(
             notificationId: req.data.notification,
