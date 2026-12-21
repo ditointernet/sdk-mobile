@@ -1,3 +1,7 @@
+### Funcionalidades
+
+- feat(ios): renew the push token every 7 days with TokenPing (NOT-5835) (2fa4a35)
+
 ### Correções
 
 - fix(ios): marca de identify em andamento vale so para o processo atual (NOT-5785) (b9c5ea6)
