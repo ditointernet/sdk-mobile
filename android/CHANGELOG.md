@@ -1,3 +1,7 @@
+### Funcionalidades
+
+- feat(android): renew the push token every 7 days with TokenPing (NOT-5834) (ff1bc6f)
+
 ### Outros
 
 - Merge remote-tracking branch 'origin/main' into docs/NOT-5551-migracao-anonimo (830b8c2)
