@@ -408,7 +408,8 @@ FirebaseMessaging.getInstance().token.addOnCompleteListener { task ->
 - Deve ser chamado após obter o token FCM do Firebase
 - O token deve ser atualizado sempre que o Firebase gerar um novo token
 - Se o token for null ou vazio, o método retorna sem enviar e sem chamar o callback
-- Token já confirmado para o mesmo usuário sai como ping, sem novo cadastro: reabrir o app não gera outro `assinou-mobile-push` no perfil. Token novo, outro usuário ou login depois do `logout` saem como cadastro
+- Token já confirmado para o mesmo usuário, ou para o aparelho anônimo quando não há usuário identificado, não gera novo cadastro: reabrir o app não gera outro `assinou-mobile-push` no perfil. Se a confirmação tem até 7 dias, nada é enviado e o callback vem com `SENT`; com mais de 7 dias (ou data no futuro, quando o relógio do aparelho voltou), sai como ping e renova a data. Token novo, outro usuário, o primeiro login depois do cadastro anônimo ou login depois do `logout` saem como cadastro
+- A cada `init` e a cada volta do app ao primeiro plano (quando a primeira activity fica visível), se o último token registrado está confirmado para o usuário atual (ou para o aparelho anônimo, sem usuário identificado) há mais de 7 dias (ou com data no futuro, quando o relógio do aparelho voltou), a SDK o renova com um ping, sem novo cadastro. O ping que falha não vai para a fila: sai de novo no próximo `init` ou volta ao primeiro plano. `logout`, `unregisterDevice` do token confirmado e a troca de credencial apagam a confirmação, e não há ping até o próximo cadastro. Confirmação gravada por versão anterior, sem data, conta como vencida: sai um ping na primeira abertura depois da atualização
 - Se o cadastro falhar com o identify do usuário já aceito, o token sai de novo nas passadas da fila offline, inclusive quando a rede volta, sem precisar de novo login
 
 ---

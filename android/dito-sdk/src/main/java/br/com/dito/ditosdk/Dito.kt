@@ -1,5 +1,6 @@
 package br.com.dito.ditosdk
 
+import android.app.Application
 import android.content.Context
 import android.content.pm.PackageManager
 import android.util.Log
@@ -13,6 +14,7 @@ import br.com.dito.ditosdk.service.MobileIngestClient
 import br.com.dito.ditosdk.service.MobileIngestClientInterface
 import br.com.dito.ditosdk.tracking.AnonymousState
 import br.com.dito.ditosdk.tracking.ConnectivityRetryTrigger
+import br.com.dito.ditosdk.tracking.ForegroundTrigger
 import br.com.dito.ditosdk.tracking.Tracker
 import br.com.dito.ditosdk.tracking.TrackerOffline
 import br.com.dito.ditosdk.tracking.TrackerRetry
@@ -48,6 +50,7 @@ object Dito {
     private lateinit var trackerRetry: TrackerRetry
     private var trackerSignature: String? = null
     private var trackerSettings: String? = null
+    private var foregroundTrigger: ForegroundTrigger? = null
     private lateinit var applicationContext: Context
 
     const val DITO_NOTIFICATION_ID = "br.com.dito.ditosdk.DITO_NOTIFICATION_ID"
@@ -311,6 +314,7 @@ object Dito {
         val keepsRunningTracker = options == null || (options.httpClientBuilder == null && settings == trackerSettings)
         if (::tracker.isInitialized && signature == trackerSignature && keepsRunningTracker) {
             trackerRetry.uploadEvents()
+            tracker.pingTokenIfStale()
             return
         }
         trackerSignature = null
@@ -341,6 +345,13 @@ object Dito {
         connectivityTrigger.start()
         trackerSignature = signature
         trackerSettings = settings
+        tracker.pingTokenIfStale()
+        if (foregroundTrigger == null) {
+            (applicationContext as? Application)?.let { app ->
+                foregroundTrigger = ForegroundTrigger { tracker.pingTokenIfStale() }
+                    .also(app::registerActivityLifecycleCallbacks)
+            }
+        }
     }
 
     /**
