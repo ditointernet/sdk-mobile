@@ -136,11 +136,14 @@ pins = json.load(open(sys.argv[1])).get("pins", [])
 print(next((p["state"].get("version", "") for p in pins if p["identity"] == "sdk-mobile"), ""))
 ' "$resolved")"
     [ -n "$sdk_version" ] || fail "o $resolved não tem o sdk-mobile: o plugin não entrou pelo SPM."
-    # O piso é o mesmo `from:` de flutter/ios/dito_sdk/Package.swift: a 3.8.0 trouxe token e
-    # eventos sem login, e a 3.8.1 é a primeira que acha os próprios recursos pelo SwiftPM.
-    [ "$(printf '%s\n' 3.8.1 "$sdk_version" | sort -V | head -n 1)" = 3.8.1 ] \
-      || fail "o sdk-mobile resolveu na $sdk_version, abaixo da 3.8.1."
-    echo "✅ SPM: sem Firebase/DitoSDK no CocoaPods, sdk-mobile $sdk_version"
+    # O piso vem do `from:` do Package.swift do plugin, com o mesmo `sed` do check_spm_pin em
+    # scripts/check-version-pins.sh: escrito aqui também, ele ficaria velho na próxima troca.
+    manifest="$plugin_dir/ios/dito_sdk/Package.swift"
+    floor="$(sed -nE 's#.*\.package\(url: "https://github.com/ditointernet/sdk-mobile", from: "([^"]+)"\).*#\1#p' "$manifest" | head -n 1)"
+    [ -n "$floor" ] || fail "não achei a dependência sdk-mobile (from: \"X.Y.Z\") em $manifest"
+    [ "$(printf '%s\n' "$floor" "$sdk_version" | sort -V | head -n 1)" = "$floor" ] \
+      || fail "o sdk-mobile resolveu na $sdk_version, abaixo do piso $floor do Package.swift."
+    echo "✅ SPM: sem Firebase/DitoSDK no CocoaPods, sdk-mobile $sdk_version (piso $floor)"
   fi
 fi
 
