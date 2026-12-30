@@ -139,7 +139,7 @@ class DitoNotification {
     /// True when `confirmed` was recorded by 3.8.0 to 3.9.0 for the legacy reference of the user now in `state`: the
     /// token went to the wrong user, and this one never had it.
     private static func isLegacyConfirmation(
-        _ confirmed: [String: String], of token: String, for state: DitoIdentityState
+        _ confirmed: [String: String]?, of token: String, for state: DitoIdentityState
     ) -> Bool {
         guard let legacyLogin = UserDefaults.legacyLogin, state == .identified(legacyLogin.id) else { return false }
         return confirmed == confirmation(of: token, for: .identified(legacyLogin.reference))
@@ -189,6 +189,12 @@ class DitoNotification {
                 try await client.sendAnonymous([activity], mapper: mapper)
             }
             Self.markConfirmed(token: token, sentAs: state, current: notificationOffline.identityState)
+            // A register of this token left in the queue by an older version would repeat the one just sent.
+            if register, notificationOffline.identityState == state,
+               let pending = notificationOffline.getNotificationRegister, pending.anonymous != true,
+               Self.token(of: pending.json) == token {
+                notificationOffline.deleteRegister(ifMatching: pending)
+            }
             DitoLogger.information("✅ [TOKEN PING] Sucesso")
             return true
         } catch {
@@ -221,8 +227,11 @@ class DitoNotification {
         }
         Task {
             // Already registered for this identity: a register adds another subscription event, so only a stale
-            // confirmation is renewed, by a ping.
-            if isRegister, UserDefaults.lastUserTokenRegister == DitoNotification.confirmation(of: token, for: state) {
+            // confirmation is renewed, by a ping. One confirmed for a legacy reference goes there too, to be registered
+            // only once when the app opening is already doing it.
+            let confirmed = UserDefaults.lastUserTokenRegister
+            if isRegister, confirmed == DitoNotification.confirmation(of: token, for: state)
+                || DitoNotification.isLegacyConfirmation(confirmed, of: token, for: state) {
                 let pinged = await pingTokenIfStale()
                 completion?(.success(pinged ? .sent : .savedLocally))
                 return
