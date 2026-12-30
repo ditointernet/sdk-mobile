@@ -59,12 +59,21 @@ class DitoIdentifyDataManager {
         return true
     }
 
+    /// Through 3.2.1 the login stored the reference returned by the old API, which is not the app's id; later versions
+    /// store the id itself, and use it as the user_id. Corrected only on read: writing it back here could overwrite
+    /// an identify being saved at the same time.
     var fetch: IdentifyDefaults? {
-        guard let savedIdentify = UserDefaults.identify else {
+        guard var savedIdentify = UserDefaults.identify else {
             #if DEBUG
             DitoLogger.warning("⚠️ [DataManager] Nenhum identify salvo no UserDefaults")
             #endif
             return nil
+        }
+
+        if let id = savedIdentify.id, !id.isEmpty,
+           let reference = savedIdentify.reference, !reference.isEmpty, reference != id {
+            savedIdentify.legacyReference = reference
+            savedIdentify.reference = id
         }
 
         #if DEBUG
