@@ -100,10 +100,10 @@ struct ActivityMapper {
         return activity
     }
 
-    func mapFromNotificationOpen(_ req: DitoNotificationOpenRequest) -> Mobileingest_V1_Activity {
+    func mapFromNotificationOpen(_ req: DitoNotificationOpenRequest, identifier: String) -> Mobileingest_V1_Activity {
         buildPushClickActivity(
             notificationId: req.data.notification,
-            identifier: req.data.identifier,
+            identifier: identifier,
             data: req.data.clickCustomData,
             logId: req.data.logId,
             notificationName: req.data.notificationName,

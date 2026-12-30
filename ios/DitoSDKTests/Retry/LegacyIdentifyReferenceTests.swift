@@ -273,35 +273,134 @@ final class LegacyIdentifyReferenceTests: XCTestCase {
         XCTAssertEqual(mock.activityCallCount, 0)
     }
 
-    func testLegacyLogin_queuedClickWithoutIdentifier_isSentWithTheAppId_andPushUserIsKept() async throws {
-        try storeIdentify(id: userId, reference: legacyReference)
-        for (notification, pushUser) in [("n-sem-usuario", ""), ("n-com-usuario", "cliente-teste-2")] {
-            let request = DitoNotificationOpenRequest(
-                platformAppKey: Dito.appKey,
-                sha1Signature: Dito.signature,
-                data: DitoDataNotification(from: ["user_id": pushUser, "notification": notification])
-            )
-            XCTAssertTrue(DitoNotificationReadDataManager().save(with: request.toString))
+    // MARK: - Push addressed to the old reference
+
+    private func saveClick(_ notification: String, pushUser: String) {
+        let request = DitoNotificationOpenRequest(
+            platformAppKey: Dito.appKey,
+            sha1Signature: Dito.signature,
+            data: DitoDataNotification(from: ["user_id": pushUser, "notification": notification])
+        )
+        XCTAssertTrue(DitoNotificationReadDataManager().save(with: request.toString))
+    }
+
+    private func saveReceive(_ notification: String, pushUser: String) {
+        let pending = DitoNotificationReceivePending(
+            userId: pushUser, token: "fcm-legado", notification: notification, logId: "", notificationName: ""
+        )
+        XCTAssertTrue(DitoNotificationReceiveDataManager().save(with: pending.toString))
+    }
+
+    /// The user of each click and receive sent, by notification: "request user/user inside the activity".
+    private func sentPushUsers(_ mock: MockMobileIngestClient) -> [String: String] {
+        var users: [String: String] = [:]
+        for request in mock.allActivityRequests {
+            for activity in request.activities {
+                switch activity.activity {
+                case .trackPushClick(let click)?:
+                    users[click.notification.notificationID] = "\(request.userID)/\(click.notification.identifier)"
+                case .trackPushReceipt(let receipt)?:
+                    users[receipt.notification.notificationID] = "\(request.userID)/\(receipt.notification.identifier)"
+                default:
+                    break
+                }
+            }
         }
+        return users
+    }
+
+    private func click(_ notification: String, pushUser: String, client: MockMobileIngestClient) async {
+        let calls = client.activityCallCount
+        DitoNotification(client: client, onSent: {}).notificationClick(notificationId: notification, identifier: pushUser)
+        let deadline = Date().addingTimeInterval(10)
+        while client.activityCallCount == calls, Date() < deadline {
+            try? await Task.sleep(nanoseconds: 20_000_000)
+        }
+    }
+
+    private func receive(_ notification: String, pushUser: String) async {
+        await Dito.awaitNotificationReceivedDelivery(
+            userInfo: ["notification": notification, "log_id": "l-\(notification)", "user_id": pushUser],
+            token: "fcm-legado"
+        )
+    }
+
+    func testLegacyLogin_queuedClicks_areSentWithTheAppId_andOtherPushUsersAreKept() async throws {
+        try storeIdentify(id: userId, reference: legacyReference)
+        saveClick("sem-usuario", pushUser: "")
+        saveClick("antigo", pushUser: legacyReference)
+        saveClick("certo", pushUser: userId)
+        saveClick("outro", pushUser: "cliente-teste-2")
         let mock = MockMobileIngestClient()
 
         await DitoRetry(client: mock).runLoadOffline()
 
-        XCTAssertEqual(Set(mock.allActivityRequests.map(\.userID)), [userId, "cliente-teste-2"])
-        XCTAssertEqual(mock.activityCallCount, 2)
+        XCTAssertEqual(sentPushUsers(mock), [
+            "sem-usuario": "\(userId)/",
+            "antigo": "\(userId)/\(userId)",
+            "certo": "\(userId)/\(userId)",
+            "outro": "cliente-teste-2/cliente-teste-2",
+        ])
     }
 
-    func testLegacyLogin_receiveIsSentWithThePushUser() async throws {
+    func testLegacyLogin_queuedReceives_areSentWithTheAppId_andOtherPushUsersAreKept() async throws {
+        try storeIdentify(id: userId, reference: legacyReference)
+        saveReceive("antigo", pushUser: legacyReference)
+        saveReceive("outro", pushUser: "cliente-teste-2")
+        let mock = MockMobileIngestClient()
+
+        await DitoRetry(client: mock).runLoadOffline()
+
+        XCTAssertEqual(sentPushUsers(mock), [
+            "antigo": "\(userId)/\(userId)",
+            "outro": "cliente-teste-2/cliente-teste-2",
+        ])
+    }
+
+    func testLegacyLogin_click_isSentWithTheAppId_andOtherPushUsersAreKept() async throws {
+        try storeIdentify(id: userId, reference: legacyReference)
+        let mock = MockMobileIngestClient()
+
+        await click("antigo", pushUser: legacyReference, client: mock)
+        await click("outro", pushUser: "cliente-teste-2", client: mock)
+
+        XCTAssertEqual(sentPushUsers(mock), [
+            "antigo": "\(userId)/\(userId)",
+            "outro": "cliente-teste-2/cliente-teste-2",
+        ])
+    }
+
+    func testLegacyLogin_receive_isSentWithTheAppId_andOtherPushUsersAreKept() async throws {
         try storeIdentify(id: userId, reference: legacyReference)
         let mock = MockMobileIngestClient()
         Dito.testNotificationReceivedIngestClient = mock
 
-        await Dito.awaitNotificationReceivedDelivery(
-            userInfo: ["notification": "n-receive", "log_id": "l-1", "user_id": userId],
-            token: "fcm-legado"
-        )
+        await receive("antigo", pushUser: legacyReference)
+        await receive("outro", pushUser: "cliente-teste-2")
 
-        XCTAssertEqual(mock.allActivityRequests.map(\.userID), [userId])
+        XCTAssertEqual(sentPushUsers(mock), [
+            "antigo": "\(userId)/\(userId)",
+            "outro": "cliente-teste-2/cliente-teste-2",
+        ])
+        // The receive also identifies the push's user, and that must not recreate the wrong profile.
+        XCTAssertFalse(mock.allActivityRequests.contains { $0.textFormatString().contains(legacyReference) })
+    }
+
+    /// A push sent to the old profile can be tapped after the login that explains its id is gone.
+    func testLegacyLogin_pushAfterLogoutOrAnotherLogin_isSentWithTheAppId() async throws {
+        try storeIdentify(id: userId, reference: legacyReference)
+        UserDefaults.identify = nil
+        let mock = MockMobileIngestClient()
+        Dito.testNotificationReceivedIngestClient = mock
+
+        await click("clique-sem-login", pushUser: legacyReference, client: mock)
+        DitoIdentifyDataManager.shared.save(id: "cliente-teste-2", reference: "cliente-teste-2", json: nil, send: true)
+        await receive("recebido-outro-login", pushUser: legacyReference)
+
+        XCTAssertEqual(sentPushUsers(mock), [
+            "clique-sem-login": "\(userId)/\(userId)",
+            "recebido-outro-login": "\(userId)/\(userId)",
+        ])
     }
 
     func testLegacyLogin_identifyAgainFailing_keepsTheUserIdentified() async throws {

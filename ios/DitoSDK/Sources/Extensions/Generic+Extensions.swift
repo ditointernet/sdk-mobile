@@ -137,6 +137,13 @@ extension UserDefaults {
     return (reference, id)
   }
 
+  /// The id to send for a user that came from the offline queue or from a push: the old reference becomes the app's id
+  /// it stands for, and any other user is kept.
+  class func currentUserId(for userId: String) -> String {
+    guard let legacyLogin, userId == legacyLogin.reference else { return userId }
+    return legacyLogin.id
+  }
+
   #if DEBUG
   class func resetLegacyLoginForTests() {
     UserDefaults.standard.removeObject(forKey: Keys.legacyLogin)

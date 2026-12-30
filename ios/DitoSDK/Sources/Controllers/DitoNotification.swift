@@ -342,6 +342,7 @@ class DitoNotification {
             DitoLogger.warning("⚠️ [NOTIFICATION CLICK] identifier vazio; operação cancelada")
             return
         }
+        let identifier = UserDefaults.currentUserId(for: identifier)
         let activity = mapper.mapNotificationClick(
             notificationId: notificationId,
             identifier: identifier,
