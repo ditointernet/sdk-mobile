@@ -47,10 +47,6 @@ struct DitoTrackOffline {
         }
     }
 
-    var identify: IdentifyDefaults? {
-        identifyOffline.getIdentify
-    }
-
     var reference: String? {
         return identifyOffline.getIdentify?.reference
     }

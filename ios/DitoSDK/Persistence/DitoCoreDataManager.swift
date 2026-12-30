@@ -157,10 +157,11 @@ struct IdentifyDefaults: Codable {
   var json: String?
   var reference: String?
   var send: Bool
-  /// Set only by `DitoIdentifyDataManager.fetch`, never stored: the reference a login of 3.2.1 or earlier left.
-  var legacyReference: String?
 
-  private enum CodingKeys: String, CodingKey {
-    case id, json, reference, send
+  /// The reference a login of 3.2.1 or earlier left: returned by the old API, it is not the app's id. Later versions
+  /// store the id itself.
+  var legacyReference: String? {
+    guard let id, !id.isEmpty, let reference, !reference.isEmpty, reference != id else { return nil }
+    return reference
   }
 }

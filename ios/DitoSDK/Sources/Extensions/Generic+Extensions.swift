@@ -5,6 +5,7 @@ extension UserDefaults {
   private enum Keys {
     static let firstSave = "firstSave"
     static let identifyKey = "identify"
+    static let legacyLogin = "legacyLogin"
     static let savingState = "savingState"
     static let notificationRegisterKey = "notificationRegister"
     static let lastPushToken = "lastPushToken"
@@ -43,6 +44,10 @@ extension UserDefaults {
       return nil
     }
     set {
+      // Before the stored login is replaced or removed.
+      if let legacyLogin {
+        UserDefaults.standard.set(["reference": legacyLogin.reference, "id": legacyLogin.id], forKey: Keys.legacyLogin)
+      }
 
       if newValue == nil {
         UserDefaults.standard.removeObject(forKey: Keys.identifyKey)
@@ -120,6 +125,23 @@ extension UserDefaults {
       }
     }
   }
+
+  /// The login of 3.2.1 or earlier this device had: its reference and the app's id that reference stands for. Outlives
+  /// a new identify and a logout, since events queued by 3.8.0 to 3.9.0 may still have the reference as their owner.
+  class var legacyLogin: (reference: String, id: String)? {
+    if let current = identify, let reference = current.legacyReference, let id = current.id {
+      return (reference, id)
+    }
+    guard let saved = UserDefaults.standard.dictionary(forKey: Keys.legacyLogin) as? [String: String],
+          let reference = saved["reference"], let id = saved["id"] else { return nil }
+    return (reference, id)
+  }
+
+  #if DEBUG
+  class func resetLegacyLoginForTests() {
+    UserDefaults.standard.removeObject(forKey: Keys.legacyLogin)
+  }
+  #endif
 
   class var lastPushToken: String? {
     get {

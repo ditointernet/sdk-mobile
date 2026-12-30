@@ -85,6 +85,14 @@ final class LegacyIdentifyReferenceTests: XCTestCase {
         }
     }
 
+    private func waitForEmptyTrackQueue() async throws {
+        let deadline = Date().addingTimeInterval(10)
+        while !DitoTrackDataManager().fetchOfflinePersistedTracks().isEmpty, Date() < deadline {
+            try await Task.sleep(nanoseconds: 25_000_000)
+        }
+        XCTAssertTrue(DitoTrackDataManager().fetchOfflinePersistedTracks().isEmpty)
+    }
+
     // MARK: - Logged in since 3.2.1
 
     func testLegacyLogin_isIdentifiedWithTheAppId() throws {
@@ -164,6 +172,105 @@ final class LegacyIdentifyReferenceTests: XCTestCase {
             "": ["anonimo"],
         ])
         XCTAssertTrue(DitoTrackDataManager().fetchOfflinePersistedTracks().isEmpty)
+    }
+
+    /// The new login replaces the stored reference before the queue goes out: `identify` itself starts the pass.
+    func testLegacyLogin_identifyAgainBeforeTheQueueGoes_sendsItWithTheAppId() async throws {
+        try storeIdentify(id: userId, reference: legacyReference)
+        saveTrack(action: "dono-legado", userId: legacyReference)
+        let mock = MockMobileIngestClient()
+
+        _ = await identify(userId, client: mock)
+        try await waitForEmptyTrackQueue()
+
+        XCTAssertEqual(try storedReference(), userId)
+        XCTAssertEqual(sentTracks(mock), [userId: ["dono-legado"]])
+    }
+
+    func testLegacyLogin_logoutBeforeTheQueueGoes_sendsItWithTheAppId() async throws {
+        try storeIdentify(id: userId, reference: legacyReference)
+        saveTrack(action: "dono-legado", userId: legacyReference)
+        let mock = MockMobileIngestClient()
+
+        Dito.logout()
+        await DitoRetry(client: mock).runLoadOffline()
+
+        XCTAssertEqual(sentTracks(mock), [userId: ["dono-legado"]])
+    }
+
+    func testLegacyLogin_anotherUserBeforeTheQueueGoes_sendsItWithTheAppId() async throws {
+        for (logout, failFirst) in [(true, false), (false, false), (false, true)] {
+            try storeIdentify(id: userId, reference: legacyReference)
+            saveTrack(action: "dono-legado", userId: legacyReference)
+            saveTrack(action: "novo-usuario", userId: "cliente-teste-2")
+            let mock = MockMobileIngestClient()
+
+            if logout { Dito.logout() }
+            if failFirst {
+                mock.shouldSucceed = false
+                _ = await identify("cliente-teste-2", client: mock)
+                XCTAssertEqual(DitoIdentifyOffline.shared.identityState, .pending)
+                mock.reset()
+            }
+            _ = await identify("cliente-teste-2", client: mock)
+            try await waitForEmptyTrackQueue()
+
+            XCTAssertEqual(
+                sentTracks(mock), [userId: ["dono-legado"], "cliente-teste-2": ["novo-usuario"]],
+                "logout=\(logout) failFirst=\(failFirst)"
+            )
+        }
+    }
+
+    // MARK: - Token confirmed for the reference
+
+    func testLegacyLogin_openingTheApp_registersTheTokenOnceWithTheAppId() async throws {
+        try storeIdentify(id: userId, reference: legacyReference)
+        UserDefaults.lastPushToken = "fcm-legado"
+        UserDefaults.lastUserTokenRegister = ["user_id": legacyReference, "token": "fcm-legado"]
+        UserDefaults.lastTokenConfirmedAt = Date()
+        let mock = MockMobileIngestClient()
+
+        await DitoNotification(client: mock, onSent: {}).pingTokenIfStale()
+        await DitoNotification(client: mock, onSent: {}).pingTokenIfStale()
+
+        XCTAssertEqual(mock.allActivityRequests.map(\.userID), [userId])
+        guard case .tokenRegister(let sent)? = mock.lastActivityRequest?.activities.first?.activity else {
+            return XCTFail("esperado tokenRegister")
+        }
+        XCTAssertEqual(sent.token, "fcm-legado")
+        XCTAssertEqual(UserDefaults.lastUserTokenRegister, ["user_id": userId, "token": "fcm-legado"])
+    }
+
+    func testLegacyLogin_openingTheApp_registerFailing_isTriedAgainOnTheNextOpen() async throws {
+        try storeIdentify(id: userId, reference: legacyReference)
+        UserDefaults.lastPushToken = "fcm-legado"
+        UserDefaults.lastUserTokenRegister = ["user_id": legacyReference, "token": "fcm-legado"]
+        UserDefaults.lastTokenConfirmedAt = Date()
+        let mock = MockMobileIngestClient()
+        mock.shouldSucceed = false
+
+        await DitoNotification(client: mock, onSent: {}).pingTokenIfStale()
+        XCTAssertEqual(UserDefaults.lastUserTokenRegister?["user_id"], legacyReference)
+
+        mock.shouldSucceed = true
+        await DitoNotification(client: mock, onSent: {}).pingTokenIfStale()
+        XCTAssertEqual(UserDefaults.lastUserTokenRegister, ["user_id": userId, "token": "fcm-legado"])
+    }
+
+    /// Only the current user's own reference: a confirmation of anyone else, or of another token, sends nothing.
+    func testLegacyLogin_openingTheApp_otherConfirmations_sendNothing() async throws {
+        try storeIdentify(id: userId, reference: legacyReference)
+        UserDefaults.lastPushToken = "fcm-legado"
+        let mock = MockMobileIngestClient()
+
+        for confirmed in [["user_id": "cliente-teste-2", "token": "fcm-legado"],
+                          ["user_id": legacyReference, "token": "fcm-outro"]] {
+            UserDefaults.lastUserTokenRegister = confirmed
+            await DitoNotification(client: mock, onSent: {}).pingTokenIfStale()
+        }
+
+        XCTAssertEqual(mock.activityCallCount, 0)
     }
 
     func testLegacyLogin_queuedClickWithoutIdentifier_isSentWithTheAppId_andPushUserIsKept() async throws {

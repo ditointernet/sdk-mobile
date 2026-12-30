@@ -288,14 +288,17 @@ class DitoRetry {
         }
 
         // Each row goes with the user that owned it; rows without a recorded owner go with the current one.
-        // 3.8.0 to 3.9.0 recorded a legacy reference as the owner: those rows are the current user's too. One read for
-        // both values, so a login in between cannot mix two users.
-        let identify = trackOffline.identify
+        // 3.8.0 to 3.9.0 recorded a legacy reference as the owner: those rows go with the id it stands for.
+        let currentReference = trackOffline.reference
+        let legacyLogin = UserDefaults.legacyLogin
         var tracksByUser: [String: [OfflinePersistedTrack]] = [:]
         var waiting = false
         for track in tracks {
-            let recordedOwner = track.userId == identify?.legacyReference ? nil : track.userId
-            guard let userId = recordedOwner ?? identify?.reference, !userId.isEmpty else {
+            var recordedOwner = track.userId
+            if let legacyLogin, recordedOwner == legacyLogin.reference {
+                recordedOwner = legacyLogin.id
+            }
+            guard let userId = recordedOwner ?? currentReference, !userId.isEmpty else {
                 waiting = true
                 continue
             }
