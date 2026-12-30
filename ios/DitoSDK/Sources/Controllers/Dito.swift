@@ -469,19 +469,20 @@ public class Dito {
     #else
     let ingestClient: MobileIngestClientProtocol = MobileIngestClient.buildFromDitoConfig()
     #endif
-    let identifyActivity = mapper.mapFromDitoUser(userData: DitoUser(), userId: received.userId)
+    let userId = UserDefaults.currentUserId(for: received.userId)
+    let identifyActivity = mapper.mapFromDitoUser(userData: DitoUser(), userId: userId)
     let receiptActivity = mapper.mapPushReceipt(
       notificationId: received.notification,
       logId: received.logId,
       notificationName: received.notificationName,
-      identifier: received.userId,
+      identifier: userId,
       token: token,
       receivedAt: receivedAt.formatToISO
     )
 
     do {
       try await ingestClient.activity(mapper.buildRequest(
-        userId: received.userId,
+        userId: userId,
         activities: [identifyActivity, receiptActivity]
       ))
       DitoNotificationReceiveTracker.markDelivered(
@@ -499,7 +500,7 @@ public class Dito {
         logId: received.logId
       )
       let pending = DitoNotificationReceivePending(
-        userId: received.userId,
+        userId: userId,
         token: token,
         notification: received.notification,
         logId: received.logId,

@@ -59,12 +59,18 @@ class DitoIdentifyDataManager {
         return true
     }
 
+    /// The reference is used as the user_id, so a legacy one is replaced by the id. Corrected only on read: writing it
+    /// back here could overwrite an identify being saved at the same time.
     var fetch: IdentifyDefaults? {
-        guard let savedIdentify = UserDefaults.identify else {
+        guard var savedIdentify = UserDefaults.identify else {
             #if DEBUG
             DitoLogger.warning("⚠️ [DataManager] Nenhum identify salvo no UserDefaults")
             #endif
             return nil
+        }
+
+        if savedIdentify.legacyReference != nil {
+            savedIdentify.reference = savedIdentify.id
         }
 
         #if DEBUG

@@ -288,11 +288,13 @@ class DitoRetry {
         }
 
         // Each row goes with the user that owned it; rows without a recorded owner go with the current one.
+        // 3.8.0 to 3.9.0 recorded a legacy reference as the owner: those rows go with the id it stands for.
         let currentReference = trackOffline.reference
         var tracksByUser: [String: [OfflinePersistedTrack]] = [:]
         var waiting = false
         for track in tracks {
-            guard let userId = track.userId ?? currentReference, !userId.isEmpty else {
+            let recordedOwner = track.userId.map(UserDefaults.currentUserId(for:))
+            guard let userId = recordedOwner ?? currentReference, !userId.isEmpty else {
                 waiting = true
                 continue
             }
@@ -388,12 +390,13 @@ class DitoRetry {
                 continue
             }
 
-            let identifyActivity = mapper.mapFromDitoUser(userData: DitoUser(), userId: pending.userId)
+            let userId = UserDefaults.currentUserId(for: pending.userId)
+            let identifyActivity = mapper.mapFromDitoUser(userData: DitoUser(), userId: userId)
             let receiptActivity = mapper.mapPushReceipt(
                 notificationId: pending.notification,
                 logId: pending.logId,
                 notificationName: pending.notificationName,
-                identifier: pending.userId,
+                identifier: userId,
                 token: pending.token,
                 receivedAt: pending.receivedAt
             )
@@ -406,7 +409,7 @@ class DitoRetry {
                 let ingestClient: MobileIngestClientProtocol = client
                 #endif
                 try await ingestClient.activity(mapper.buildRequest(
-                    userId: pending.userId,
+                    userId: userId,
                     activities: [identifyActivity, receiptActivity]
                 ))
                 notificationReadOffline.deleteReceive(id: rowId)
@@ -441,7 +444,7 @@ class DitoRetry {
             else { continue }
 
             // The click belongs to the push's user; rows saved without it fall back to the current user.
-            let identifier = notificationRequest.data.identifier
+            let identifier = UserDefaults.currentUserId(for: notificationRequest.data.identifier)
             guard let userId = identifier.isEmpty ? currentReference : identifier, !userId.isEmpty else {
                 DitoLogger.warning("Notification Read - Antes de informar uma notificação lida é preciso identificar o usuário.")
                 continue
@@ -457,7 +460,7 @@ class DitoRetry {
             DitoLogger.debug("🔄 [RETRY] Reenviando notification read: \(notificationRequest.data.notification) (tentativa \(notifRetry + 1))")
             #endif
 
-            let activity = mapper.mapFromNotificationOpen(notificationRequest)
+            let activity = mapper.mapFromNotificationOpen(notificationRequest, identifier: identifier)
             do {
                 try await client.activity(mapper.buildRequest(userId: userId, activities: [activity]))
                 notificationReadOffline.deleteRead(id: notifID)

@@ -53,6 +53,9 @@ class TestHelpers {
         if let identify = identifyDataManager.fetch {
             _ = identifyDataManager.delete(id: identify.id ?? "")
         }
+        #if DEBUG
+        UserDefaults.resetLegacyLoginForTests()
+        #endif
 
         UserDefaults.lastPushToken = nil
         UserDefaults.lastUserTokenRegister = nil

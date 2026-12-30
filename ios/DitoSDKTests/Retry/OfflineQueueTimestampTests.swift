@@ -636,7 +636,9 @@ final class OfflineQueueTimestampTests: XCTestCase {
 
     func testMapper_clickWithClickedAt_usesTapTime() {
         let tap = Date(timeIntervalSince1970: 1_700_000_000)
-        let activity = ActivityMapper().mapFromNotificationOpen(clickRequest(clickedAt: tap.formatToISO))
+        let activity = ActivityMapper().mapFromNotificationOpen(
+            clickRequest(clickedAt: tap.formatToISO), identifier: "uid-queue-ts-click"
+        )
         XCTAssertEqual(activity.timestamp.seconds, 1_700_000_000)
     }
 

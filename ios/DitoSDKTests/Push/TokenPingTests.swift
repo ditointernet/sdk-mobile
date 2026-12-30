@@ -444,6 +444,65 @@ final class TokenPingTests: XCTestCase {
         XCTAssertEqual(tokenActivities(mock).map { $0.sent }, [.ping("fcm-ping-register-configure")])
     }
 
+    // MARK: - Token confirmed for the reference a login of 3.2.1 or earlier left
+
+    private func confirmForLegacyReference(_ token: String, userId: String) {
+        UserDefaults.identify = IdentifyDefaults(id: userId, json: nil, reference: "abcde\(userId)", send: true)
+        confirm(token, as: .identified("abcde\(userId)"), at: base)
+        setNow(base.addingTimeInterval(60))
+    }
+
+    func testLegacyConfirmation_registerAlongsideConfigure_registersOnce() async throws {
+        let userId = "uid-legacy-register-configure-1"
+        let token = "fcm-legacy-register-configure"
+        confirmForLegacyReference(token, userId: userId)
+        let mock = MockMobileIngestClient()
+        let slow = SlowClient(mock)
+        DitoNotification.testMobileIngestClient = slow
+
+        Dito.configure(appKey: "unit-token-ping-app-key", appSecret: "unit-token-ping-secret")
+        await registerAndWait(DitoNotification(client: slow), token: token)
+        await waitUntil { mock.activityCallCount == 1 }
+        try await Task.sleep(nanoseconds: 300_000_000)
+
+        XCTAssertEqual(tokenActivities(mock).map { $0.sent }, [.register(token)])
+        XCTAssertEqual(mock.allActivityRequests.map(\.userID), [userId])
+    }
+
+    func testLegacyConfirmation_registerFailing_isNotQueued_andGoesOnceOnTheNextOpen() async throws {
+        let userId = "uid-legacy-register-offline-1"
+        let token = "fcm-legacy-register-offline"
+        confirmForLegacyReference(token, userId: userId)
+        let mock = MockMobileIngestClient()
+        mock.shouldSucceed = false
+
+        await registerAndWait(DitoNotification(client: mock, onSent: {}), token: token)
+        try await Task.sleep(nanoseconds: 100_000_000)
+        XCTAssertNil(DitoNotificationOffline().getNotificationRegister)
+
+        mock.reset()
+        await DitoRetry(client: mock).runLoadOffline()
+        await DitoNotification(client: mock, onSent: {}).pingTokenIfStale()
+
+        XCTAssertEqual(tokenActivities(mock).map { $0.sent }, [.register(token)])
+        XCTAssertEqual(mock.allActivityRequests.map(\.userID), [userId])
+    }
+
+    /// 3.8.0 and 3.8.1 queued a failed register even when the token was already confirmed.
+    func testLegacyConfirmation_registerLeftInTheQueue_isNotSentAgain() async throws {
+        let userId = "uid-legacy-register-queued-1"
+        let token = "fcm-legacy-register-queued"
+        confirmForLegacyReference(token, userId: userId)
+        let request = DitoTokenRequest(platformAppKey: Dito.appKey, sha1Signature: Dito.signature, token: token)
+        XCTAssertTrue(DitoNotificationRegisterDataManager().save(with: request.toString, retry: 0))
+        let mock = MockMobileIngestClient()
+
+        await DitoNotification(client: mock, onSent: {}).pingTokenIfStale()
+        await DitoRetry(client: mock).runLoadOffline()
+
+        XCTAssertEqual(tokenActivities(mock).map { $0.sent }, [.register(token)])
+    }
+
     func testUnregisterWhilePingInFlight_reachesIngestAfterPing() async throws {
         let userId = "uid-ping-unregister-race-1"
         let token = "fcm-ping-unregister-race"

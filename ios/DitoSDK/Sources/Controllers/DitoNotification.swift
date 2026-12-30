@@ -136,9 +136,19 @@ class DitoNotification {
         UserDefaults.lastTokenConfirmedAt = wallNow()
     }
 
+    /// True when `confirmed` was recorded by 3.8.0 to 3.9.0 for the legacy reference of the user now in `state`: the
+    /// token went to the wrong user, and this one never had it.
+    private static func isLegacyConfirmation(
+        _ confirmed: [String: String]?, of token: String, for state: DitoIdentityState
+    ) -> Bool {
+        guard let legacyLogin = UserDefaults.legacyLogin, state == .identified(legacyLogin.id) else { return false }
+        return confirmed == confirmation(of: token, for: .identified(legacyLogin.reference))
+    }
+
     /// Pings the last token when its confirmation for the current identity is older than `pingInterval`, or dated
     /// in the future (clock set back); joins a ping already in flight. False only when the ping failed: a failure
-    /// is not queued, the next call tries again.
+    /// is not queued, the next call tries again. A token confirmed for a legacy reference is registered instead: a
+    /// ping alone would not subscribe the user.
     @discardableResult
     func pingTokenIfStale() async -> Bool {
         let task = DitoNotification.pingLock.withLock { () -> Task<Bool, Never>? in
@@ -146,12 +156,14 @@ class DitoNotification {
             guard let token = UserDefaults.lastPushToken else { return nil }
             let state = notificationOffline.identityState
             guard let confirmation = DitoNotification.confirmation(of: token, for: state),
-                  UserDefaults.lastUserTokenRegister == confirmation else { return nil }
-            if let confirmedAt = UserDefaults.lastTokenConfirmedAt,
+                  let confirmed = UserDefaults.lastUserTokenRegister else { return nil }
+            let register = DitoNotification.isLegacyConfirmation(confirmed, of: token, for: state)
+            guard register || confirmed == confirmation else { return nil }
+            if !register, let confirmedAt = UserDefaults.lastTokenConfirmedAt,
                (0...DitoNotification.pingInterval).contains(DitoNotification.wallNow().timeIntervalSince(confirmedAt)) {
                 return nil
             }
-            let ping = Task { await self.sendPing(token: token, as: state) }
+            let ping = Task { await self.sendPing(token: token, as: state, register: register) }
             DitoNotification.pingTask = ping
             return ping
         }
@@ -164,9 +176,12 @@ class DitoNotification {
         _ = await ping?.value
     }
 
-    private func sendPing(token: String, as state: DitoIdentityState) async -> Bool {
+    private func sendPing(token: String, as state: DitoIdentityState, register: Bool) async -> Bool {
         defer { DitoNotification.pingLock.withLock { DitoNotification.pingTask = nil } }
-        let activity = mapper.mapTokenPing(makeTokenRequest(token: token))
+        let request = makeTokenRequest(token: token)
+        let activity = register
+            ? mapper.mapFromTokenRequest(request, isRegister: true)
+            : mapper.mapTokenPing(request)
         do {
             if case .identified(let userId) = state {
                 try await client.activity(mapper.buildRequest(userId: userId, activities: [activity]))
@@ -174,6 +189,12 @@ class DitoNotification {
                 try await client.sendAnonymous([activity], mapper: mapper)
             }
             Self.markConfirmed(token: token, sentAs: state, current: notificationOffline.identityState)
+            // A register of this token left in the queue by an older version would repeat the one just sent.
+            if register, notificationOffline.identityState == state,
+               let pending = notificationOffline.getNotificationRegister, pending.anonymous != true,
+               Self.token(of: pending.json) == token {
+                notificationOffline.deleteRegister(ifMatching: pending)
+            }
             DitoLogger.information("✅ [TOKEN PING] Sucesso")
             return true
         } catch {
@@ -206,8 +227,11 @@ class DitoNotification {
         }
         Task {
             // Already registered for this identity: a register adds another subscription event, so only a stale
-            // confirmation is renewed, by a ping.
-            if isRegister, UserDefaults.lastUserTokenRegister == DitoNotification.confirmation(of: token, for: state) {
+            // confirmation is renewed, by a ping. One confirmed for a legacy reference goes there too, to be registered
+            // only once when the app opening is already doing it.
+            let confirmed = UserDefaults.lastUserTokenRegister
+            if isRegister, confirmed == DitoNotification.confirmation(of: token, for: state)
+                || DitoNotification.isLegacyConfirmation(confirmed, of: token, for: state) {
                 let pinged = await pingTokenIfStale()
                 completion?(.success(pinged ? .sent : .savedLocally))
                 return
@@ -318,6 +342,7 @@ class DitoNotification {
             DitoLogger.warning("⚠️ [NOTIFICATION CLICK] identifier vazio; operação cancelada")
             return
         }
+        let identifier = UserDefaults.currentUserId(for: identifier)
         let activity = mapper.mapNotificationClick(
             notificationId: notificationId,
             identifier: identifier,
